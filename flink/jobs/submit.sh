@@ -13,9 +13,9 @@ export SCHEMA_STATION_OBSERVATION_V1
 SCHEMA_STATION_OBSERVATION_V1=$(python3 -c 'import json; print(json.dumps(json.load(open("../schemas/station_observation_v1.avsc"))))')
 
 until wget -qO- "http://$FLINK_REST/overview" >/dev/null 2>&1; do echo "waiting for jobmanager"; sleep 2; done
-is_running() {  # idempotent re-runs: skip jobs that are already up
+is_running() {  # idempotent re-runs: skip jobs that are up or on their way (a RESTARTING job must not be duplicated)
   wget -qO- "http://$FLINK_REST/jobs/overview" | python3 -c \
-    'import json,sys; sys.exit(0 if any(j["name"]==sys.argv[1] and j["state"]=="RUNNING" for j in json.load(sys.stdin)["jobs"]) else 1)' "$1"
+    'import json,sys; sys.exit(0 if any(j["name"]==sys.argv[1] and j["state"] in ("RUNNING","RESTARTING","CREATED","INITIALIZING","RECONCILING") for j in json.load(sys.stdin)["jobs"]) else 1)' "$1"
 }
 
 submit_sql() {

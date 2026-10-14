@@ -52,11 +52,15 @@ docker compose restart prediction-worker   # picks up models/production.json
 | Map + API | http://localhost:8000 (`/stations`, `/predictions/{system_id}/{station_id}`) |
 | Flink UI | http://localhost:8082 |
 | Schema Registry | http://localhost:8085/subjects |
-| Iceberg REST catalog | http://localhost:8181 |
+| Iceberg REST catalog (Postgres-backed) | http://localhost:8181 |
 
 Station probabilities appear about 10 minutes after start, once the first 5-minute heartbeats pass the watermark.
 
 Tests (no Docker needed): `for t in collector.test_collector bridge.test_bridge features.test_station_features ml.test_labels; do venv/bin/python -m $t; done`
+
+Re-running `docker compose up` is safe: `kafka-init` skips existing topics and `flink-submit` skips jobs that are running or restarting.
+
+Map tiles come from OSM France (no API key) and address search from Photon, because `tile.openstreetmap.org` and Nominatim are blocked on some networks.
 
 Changed Flink logic, or restarted Flink without a savepoint? Run `scripts/reset_stream.sh`. It rebuilds all streaming state from Bronze and **deletes Kafka data and the streaming Iceberg tables**.
 
@@ -94,8 +98,8 @@ MSK and Managed Flink are skipped because together they cost about $850/month ev
 ## Configuration
 
 - **Containers:** `config/local.env` (+ `config/aws.env` on the session box, written by Terraform user-data).
-- **Host tools:** `.env.example`.
-- **Change city:** set `GBFS_URL`, `SYSTEM_ID`, `CITY_ID`, `COUNTRY` and `TIMEZONE`. No code change needed. GBFS v1, v2 and v3 are all supported.
+- **Host tools:** `.env.example` (Lyon values). Copy it to `.env` (gitignored) for local use.
+- **Change city:** set `GBFS_URL`, `SYSTEM_ID`, `CITY_ID`, `COUNTRY` and `TIMEZONE`. No code change needed. GBFS v1, v2 and v3 are all supported. The code defaults are Lyon.
 - **Forecast horizon:** `FORECAST_HORIZON_MINUTES` (default 20).
 
 See [CODE_TRACK.md](CODE_TRACK.md) for how every part works.

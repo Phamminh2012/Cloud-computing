@@ -56,8 +56,8 @@
 const SYSTEM_ID = "__SYSTEM_ID__";
 const COLORS = {LOW:"#2e9d5b", MEDIUM:"#e09a1a", HIGH:"#d4413a", UNAVAILABLE:"#8a949c", UNKNOWN:"#8a949c"};
 const map = L.map("map");
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-  {maxZoom:19, attribution:"&copy; OpenStreetMap contributors"}).addTo(map);
+L.tileLayer("https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png",  // OSM France: no API key, reachable where tile.openstreetmap.org is not
+  {maxZoom:19, subdomains:"abc", attribution:"&copy; OpenStreetMap contributors, tiles by OSM France"}).addTo(map);
 const stationLayer = L.layerGroup().addTo(map), tripLayer = L.layerGroup().addTo(map);
 let stations = [], origin = null, fitted = false;
 
@@ -92,11 +92,12 @@ function distanceM(a, b) {
 
 async function geocode(text) {
   const b = L.latLngBounds(stations.map(s => [s.lat, s.lon])).pad(0.2);
-  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&bounded=1&q=${encodeURIComponent(text)}` +
-              `&viewbox=${b.getWest()},${b.getNorth()},${b.getEast()},${b.getSouth()}`;
-  const [hit] = await (await fetch(url)).json();
+  // Photon (OSM data); bbox = west,south,east,north keeps results inside the bike system's area
+  const url = `https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(text)}` +
+              `&bbox=${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`;
+  const [hit] = (await (await fetch(url)).json()).features;
   if (!hit) throw new Error(`"${text}" not found in this city`);
-  return [parseFloat(hit.lat), parseFloat(hit.lon)];
+  return [hit.geometry.coordinates[1], hit.geometry.coordinates[0]];
 }
 
 async function bikeRoute(a, b) {

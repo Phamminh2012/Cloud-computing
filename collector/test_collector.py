@@ -21,15 +21,15 @@ def test_collect_writes_wrapped_snapshot():
     s3 = FakeS3()
     pages = {collector.GBFS_URL: DISCOVERY, "http://x/status": STATUS}
     keys = collector.collect(["station_status"], s3=s3, fetch_fn=pages.__getitem__)
-    assert len(keys) == 1 and keys[0].startswith("bronze/gbfs/station_status/system_id=citibike/dt=")
+    assert len(keys) == 1 and keys[0].startswith("bronze/gbfs/station_status/system_id=velov-lyon/dt=")
     record = json.loads(gzip.decompress(s3.puts[0]["Body"]))
     assert record["payload"] == STATUS  # original JSON preserved untouched
-    assert record["system_id"] == "citibike" and record["country"] == "US" and record["ingested_at"].endswith("Z")
+    assert record["system_id"] == "velov-lyon" and record["country"] == "FR" and record["ingested_at"].endswith("Z")
 
 
 def test_bronze_key_is_utc_partitioned():
     key = collector.bronze_key("station_status", datetime(2026, 10, 9, 7, 5, 1, tzinfo=timezone.utc))
-    assert key == "bronze/gbfs/station_status/system_id=citibike/dt=2026-10-09/hour=07/20261009T070501000000Z.json.gz"
+    assert key == "bronze/gbfs/station_status/system_id=velov-lyon/dt=2026-10-09/hour=07/20261009T070501000000Z.json.gz"
 
 
 def test_gbfs_v3_discovery_and_timestamp():

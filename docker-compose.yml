@@ -28,23 +28,28 @@ services:
       sh -c "until aws --endpoint-url http://s3:9000 s3 ls >/dev/null 2>&1; do sleep 1; done;
              aws --endpoint-url http://s3:9000 s3 mb s3://lakehouse 2>/dev/null; echo bucket ready"
 
+  catalog-db:  # Iceberg catalog metadata (table -> current metadata file pointers)
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: iceberg, POSTGRES_PASSWORD: iceberg, POSTGRES_DB: iceberg }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U iceberg"], interval: 3s, retries: 20 }
+    volumes: [catalog-db-data:/var/lib/postgresql/data]
+
   iceberg-rest:
-    image: apache/iceberg-rest-fixture:1.9.2
-    depends_on: [s3]
+    build: iceberg-rest
+    image: gbfs-iceberg-rest:latest
+    depends_on: { s3: { condition: service_started }, catalog-db: { condition: service_healthy } }
     ports: ["8181:8181"]
     environment:
       CATALOG_WAREHOUSE: s3://lakehouse/warehouse
       CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
       CATALOG_S3_ENDPOINT: http://s3:9000
       CATALOG_S3_PATH__STYLE__ACCESS: "true"
-      CATALOG_URI: jdbc:sqlite:file:/catalog/iceberg.db
-      CATALOG_JDBC_USER: user
-      CATALOG_JDBC_PASSWORD: password
+      CATALOG_URI: jdbc:postgresql://catalog-db:5432/iceberg
+      CATALOG_JDBC_USER: iceberg
+      CATALOG_JDBC_PASSWORD: iceberg
       AWS_ACCESS_KEY_ID: local
       AWS_SECRET_ACCESS_KEY: local
       AWS_REGION: us-east-1
-    user: root
-    volumes: [iceberg-catalog:/catalog]
 
   dynamodb:  # DynamoDB Local: same API as AWS, so serving code has a single code path
     image: amazon/dynamodb-local:latest
@@ -160,6 +165,6 @@ services:
 
 volumes:
   s3-data:
-  iceberg-catalog:
+  catalog-db-data:
   dynamodb-data:
   kafka-data:

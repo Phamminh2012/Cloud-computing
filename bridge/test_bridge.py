@@ -1,5 +1,5 @@
 """Run: python -m bridge.test_bridge"""
-from bridge.bridge import normalize_information, normalize_status, to_bool, to_utc_iso
+from bridge.bridge import Sender, normalize_information, normalize_status, to_bool, to_utc_iso
 
 ENV = {"system_id": "velov-lyon", "city_id": "lyon", "country": "FR", "timezone": "Europe/Paris",
        "ingested_at": "2026-10-09T04:20:00Z"}
@@ -30,6 +30,39 @@ def test_v3_status_and_information():
 def test_bad_values_pass_through_for_flink_to_reject():
     assert to_utc_iso("not a time") == "not a time"
     assert to_bool("yes") == "yes" and to_bool(1.0) == 1.0
+
+
+class FakeProducer:
+    def __init__(self, fail=False, full_once=False):
+        self.fail, self.full_once, self.pending = fail, full_once, []
+
+    def produce(self, topic, key, value, on_delivery):
+        if self.full_once:
+            self.full_once = False
+            raise BufferError
+        self.pending.append(on_delivery)
+
+    def poll(self, timeout):
+        pass
+
+    def flush(self, timeout):
+        for cb in self.pending:
+            cb("broker down" if self.fail else None, None)
+        self.pending = []
+        return 0
+
+
+def test_failed_delivery_blocks_checkpoint():
+    ok = Sender(FakeProducer(full_once=True))  # BufferError is retried, not fatal
+    ok.produce("t", "k", "v")
+    ok.flush_or_raise()
+    bad = Sender(FakeProducer(fail=True))
+    bad.produce("t", "k", "v")
+    try:
+        bad.flush_or_raise()
+    except RuntimeError:
+        return
+    raise AssertionError("delivery failure was ignored")
 
 
 if __name__ == "__main__":

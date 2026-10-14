@@ -19,6 +19,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
 | `flink/` | Flink image + jobs A (validate/dedup), B (features), C (Iceberg sinks) + `submit.sh`. |
 | `ml/` | History import, labels, `gold.training_dataset` builder, training/evaluation/promotion. |
 | `serving/` | Prediction worker (Kafka → model → Kafka + DynamoDB), API Lambda, map page. |
+| `iceberg-rest/` | Dockerfile for the local Iceberg REST catalog (fixture image + Postgres driver). |
 | `config/` | Container env (`local.env`), SeaweedFS S3 identities. |
 | `infra/base` | Always-on AWS: S3, Glue DBs, DynamoDB, collector + API Lambdas, scheduler, alarm, budget. |
 | `infra/session` | Ephemeral EC2 box running the streaming containers. |
@@ -46,7 +47,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
 - **`normalize_status()`:** one event per station, renames only. `num_bikes_*` becomes `num_vehicles_*` (v3 naming), 0/1 becomes a boolean, and `last_reported` becomes UTC `event_time_utc`. **Bad values pass through unchanged** so Flink can quarantine them.
 - **`normalize_information()`:** station reference rows. v3 names arrive as a list of translations; the first is taken.
 - **Kafka:** produces to `gbfs.raw.station-status` and `gbfs.raw.station-information`, keyed by `system_id:station_id` so each station keeps its order within one partition.
-- **Checkpoint:** `s3://.../bridge/checkpoint/<system>.json` stores the last published key. It is written after each snapshot is flushed (at-least-once delivery; Job A dedups). With no checkpoint, it starts `BRIDGE_DEFAULT_LOOKBACK_HOURS` back.
+- **Checkpoint:** `s3://.../bridge/checkpoint/<system>.json` stores the last published key. It is written only after every message of the snapshot is confirmed delivered (`Sender.flush_or_raise()` raises on any delivery failure or flush timeout, so the checkpoint never moves past an undelivered message; at-least-once delivery, Job A dedups). A full producer queue (`BufferError`) is retried, not fatal. With no checkpoint, it starts `BRIDGE_DEFAULT_LOOKBACK_HOURS` back.
 
 ## 3. Contracts: `schemas/*.avsc`
 
@@ -56,7 +57,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
 
 ## 4. Flink
 
-`flink/Dockerfile` = Flink 1.20 + PyFlink (compiled for arm64) + Kafka, Avro-Confluent, Iceberg 1.9, AWS bundle and Hadoop client jars. `submit.sh` substitutes env vars into the SQL with `envsubst`, checks that every required variable is set, and skips jobs that are already running.
+`flink/Dockerfile` = Flink 1.20 + PyFlink (compiled for arm64) + Kafka, Avro-Confluent, Iceberg 1.9, AWS bundle and Hadoop client jars. `submit.sh` substitutes env vars into the SQL with `envsubst`, checks that every required variable is set, and skips jobs that are already up. `is_running` counts `RUNNING`, `RESTARTING`, `CREATED`, `INITIALIZING` and `RECONCILING`, so re-running `flink-submit` never starts a duplicate of a job that is restarting. `kafka-init` uses `--create --if-not-exists`, so it is also safe to re-run.
 
 ### Job A: `job_a_raw_to_silver.sql` (raw → Silver | quarantine)
 
@@ -136,8 +137,8 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
   - `GET /stations` merges the latest Bronze `station_information` (cached for 1 h) with a DynamoDB scan.
   - `GET /predictions/{system_id}/{station_id}` returns one station.
   - Risk labels (`LOW` / `MEDIUM` / `HIGH` / `UNAVAILABLE` / `UNKNOWN`) are a **business rule** applied here with configurable thresholds, not part of the model.
-- **`map.html`:** Leaflet with OpenStreetMap tiles. Stations are colored by risk.
-  - "From" comes from a map click or an address. "Destination" is geocoded with Nominatim, limited to the system's area.
+- **`map.html`:** Leaflet with OSM France tiles (no API key; tile.openstreetmap.org is blocked on some networks). Stations are colored by risk.
+  - "From" comes from a map click or an address. "Destination" is geocoded with Photon (OSM data), limited to the system's area.
   - The bike route comes from OSRM (`routing.openstreetmap.de`). The page shows the 4 nearest stations to the destination and highlights the lowest-risk one.
   - The horizon stays fixed at 20 minutes (MVP rule); the ride ETA is shown for context only.
 
@@ -145,6 +146,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
 
 - **`docker-compose.yml`:** the full local stack.
   - Init jobs: `s3-init` creates the bucket, `kafka-init` creates topics with 3 partitions, `dynamodb-init` creates the table, and `flink-submit` submits the jobs.
+  - `catalog-db` (Postgres 16) stores the Iceberg catalog; `iceberg-rest` is built from `iceberg-rest/Dockerfile` (the stock fixture image plus the Postgres JDBC driver). The fixture's default SQLite catalog failed with `SQLITE_BUSY` when Job C committed to several tables at once, which kept Job C in a restart loop.
   - SeaweedFS replaces MinIO, whose images are no longer public. DynamoDB Local keeps a single code path for the online store.
 - **`infra/base/main.tf`** (always on):
   - S3 bucket (public access blocked; Bronze moves to Infrequent Access after 30 days) and Glue databases `bronze/silver/gold`.
@@ -157,6 +159,10 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
   - IMDS hop limit 2, so containers can use the instance-profile credentials.
   - User data installs Docker, pulls `deploy/repo.tar.gz` from S3, writes `config/aws.env` (Glue catalog, real S3 and DynamoDB, empty static keys), and starts the streaming services with `docker-compose.aws.yml`.
   - It runs `shutdown -h +120` with terminate-on-shutdown, as a guard against forgetting to turn it off.
+
+## Defaults
+
+- Code defaults for `GBFS_URL`, `SYSTEM_ID`, `CITY_ID`, `COUNTRY`, `TIMEZONE` in `collector/collector.py` and `check_gbfs.py` are Lyon (Vélo'v), so a missing env var can no longer silently collect another city.
 
 ## Known limits (`ponytail` notes)
 

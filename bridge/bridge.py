@@ -151,11 +151,35 @@ def publish_information(s3, key: str, producer) -> dict:
     return {r["station_id"]: r["capacity"] for r in rows}
 
 
+class Sender:
+    """Producer wrapper that records delivery failures so a checkpoint is never saved past an undelivered message."""
+
+    def __init__(self, producer):
+        self.producer, self.errors = producer, []
+
+    def produce(self, topic, key, value) -> None:
+        while True:
+            try:
+                self.producer.produce(topic, key=key, value=value, on_delivery=self._on_delivery)
+                break
+            except BufferError:  # local queue full: serve delivery callbacks, then retry
+                self.producer.poll(1)
+        self.producer.poll(0)
+
+    def _on_delivery(self, err, _msg) -> None:
+        if err:
+            self.errors.append(str(err))
+
+    def flush_or_raise(self) -> None:
+        if self.producer.flush(60) or self.errors:
+            raise RuntimeError(f"Kafka delivery failed, checkpoint not advanced: {self.errors[:3] or 'flush timeout'}")
+
+
 def run(until_caught_up: bool) -> None:
     from confluent_kafka import Producer
 
     s3 = s3_client()
-    producer = Producer({"bootstrap.servers": KAFKA_BOOTSTRAP, "linger.ms": 50, "enable.idempotence": True})
+    producer = Sender(Producer({"bootstrap.servers": KAFKA_BOOTSTRAP, "linger.ms": 50, "enable.idempotence": True}))
     position = load_checkpoint(s3)
     capacities, info_position = latest_capacities(s3, position, producer)
     log_event("bridge started", position=position, stations_with_capacity=len(capacities))
@@ -172,11 +196,11 @@ def run(until_caught_up: bool) -> None:
             rows = normalize_status(read_envelope(s3, key), capacities)
             for row in rows:
                 producer.produce(TOPIC_RAW_STATUS, key=f"{row['system_id']}:{row['station_id']}", value=json.dumps(row))
-            producer.flush()
+            producer.flush_or_raise()
             save_checkpoint(s3, key)
             position = key
             log_event("snapshot published", key=key, stations=len(rows))
-        producer.flush()
+        producer.flush_or_raise()
         if until_caught_up and not status_keys:
             log_event("caught up", position=position)
             return

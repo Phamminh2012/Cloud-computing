@@ -13,11 +13,11 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 
-GBFS_URL = os.environ.get("GBFS_URL", "https://gbfs.citibikenyc.com/gbfs/gbfs.json")
-SYSTEM_ID = os.environ.get("SYSTEM_ID", "citibike")
-CITY_ID = os.environ.get("CITY_ID", "new_york")
-COUNTRY = os.environ.get("COUNTRY", "US")  # ISO 3166-1 alpha-2
-TIMEZONE = os.environ.get("TIMEZONE", "America/New_York")  # IANA; used for local_hour features
+GBFS_URL = os.environ.get("GBFS_URL", "https://api.cyclocity.fr/contracts/lyon/gbfs/v3/gbfs.json")
+SYSTEM_ID = os.environ.get("SYSTEM_ID", "velov-lyon")
+CITY_ID = os.environ.get("CITY_ID", "lyon")
+COUNTRY = os.environ.get("COUNTRY", "FR")  # ISO 3166-1 alpha-2
+TIMEZONE = os.environ.get("TIMEZONE", "Europe/Paris")  # IANA; used for local_hour features
 BRONZE_BUCKET = os.environ.get("BRONZE_BUCKET", "lakehouse")
 BRONZE_PREFIX = os.environ.get("BRONZE_PREFIX", "bronze/gbfs")
 POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "60"))

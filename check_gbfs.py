@@ -6,7 +6,7 @@ import time
 
 from collector.collector import feed_urls, fetch, last_updated_epoch
 
-GBFS_URL = os.environ.get("GBFS_URL", "https://gbfs.citibikenyc.com/gbfs/gbfs.json")
+GBFS_URL = os.environ.get("GBFS_URL", "https://api.cyclocity.fr/contracts/lyon/gbfs/v3/gbfs.json")
 MAX_AGE_SECONDS = int(os.environ.get("GBFS_MAX_AGE_SECONDS", "300"))
 OUT_DIR = os.environ.get("GBFS_OUT_DIR", "gbfs_output")
 INFO_FIELDS = {"station_id", "name", "lat", "lon", "capacity"}
