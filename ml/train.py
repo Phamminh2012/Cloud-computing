@@ -26,6 +26,7 @@ from sklearn.preprocessing import StandardScaler
 from collector.collector import BRONZE_BUCKET, s3_client
 from features.station_features import FEATURE_VERSION, MODEL_FEATURES
 from ml.lakehouse import catalog
+from ml.report import save_run
 
 TRAINING_TABLE = os.environ.get("TRAINING_TABLE", "gold.training_dataset")
 FORECAST_HORIZON_MINUTES = int(os.environ.get("FORECAST_HORIZON_MINUTES", "20"))
@@ -100,23 +101,31 @@ def main() -> None:
 
     results = {}
     persistence = lambda d: (d["num_docks_available"] == 0).to_numpy(float)  # noqa: E731 - "full stays full"
-    results["persistence"] = evaluate(y_test, persistence(test), 0.5, full_now)
+    test_probabilities = {"persistence": persistence(test)}
+    results["persistence"] = evaluate(y_test, test_probabilities["persistence"], 0.5, full_now)
 
     logreg = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),
                            LogisticRegression(max_iter=2000, class_weight="balanced"))
     logreg.fit(matrix(train), y_train)  # imputer/scaler are fit on training data only
     lr_val = logreg.predict_proba(matrix(val))[:, 1]
-    results["logistic_regression"] = evaluate(y_test, logreg.predict_proba(matrix(test))[:, 1],
+    test_probabilities["logistic_regression"] = logreg.predict_proba(matrix(test))[:, 1]
+    results["logistic_regression"] = evaluate(y_test, test_probabilities["logistic_regression"],
                                               best_f1_threshold(y_val, lr_val), full_now)
     results["logistic_regression"]["val_pr_auc"] = average_precision_score(y_val, lr_val)
 
     dtrain = xgb.DMatrix(matrix(train), label=y_train, feature_names=MODEL_FEATURES)
     dval = xgb.DMatrix(matrix(val), label=y_val, feature_names=MODEL_FEATURES)
-    booster = xgb.train(XGB_PARAMS, dtrain, num_boost_round=1000, evals=[(dval, "val")],
-                        early_stopping_rounds=50, verbose_eval=False)
+    # Early stopping watches the LAST eval set (val). A train sample is evaluated too, only for the loss curve.
+    train_sample = train.sample(n=min(len(train), 200_000), random_state=0)
+    dtrain_sample = xgb.DMatrix(matrix(train_sample), label=train_sample["label_full"].to_numpy(bool),
+                                feature_names=MODEL_FEATURES)
+    evals_result = {}
+    booster = xgb.train(XGB_PARAMS, dtrain, num_boost_round=1000, evals=[(dtrain_sample, "train"), (dval, "val")],
+                        evals_result=evals_result, early_stopping_rounds=50, verbose_eval=False)
     xgb_val = booster.predict(dval, iteration_range=(0, booster.best_iteration + 1))
     xgb_test = booster.predict(xgb.DMatrix(matrix(test), feature_names=MODEL_FEATURES),
                                iteration_range=(0, booster.best_iteration + 1))
+    test_probabilities["xgboost"] = xgb_test
     results["xgboost"] = evaluate(y_test, xgb_test, best_f1_threshold(y_val, xgb_val), full_now)
     results["xgboost"]["val_pr_auc"] = average_precision_score(y_val, xgb_val)
 
@@ -151,7 +160,9 @@ def main() -> None:
         pointer = {"model_version": model_version, "model_key": model_key, "feature_version": FEATURE_VERSION,
                    "forecast_horizon_minutes": FORECAST_HORIZON_MINUTES, "promoted_at": created_at.isoformat()}
         s3.put_object(Bucket=MODEL_BUCKET, Key="models/production.json", Body=json.dumps(pointer).encode())
-    print(f"{model_version} saved to s3://{MODEL_BUCKET}/models/{model_version}/  promoted={promoted}")
+    report = save_run(metadata, {"n_train": len(train), "n_val": len(val), "n_test": len(test)}, evals_result,
+                      y_test, test_probabilities)
+    print(f"{model_version} saved to s3://{MODEL_BUCKET}/models/{model_version}/  promoted={promoted}\nreport: {report}/ (and model_output/runs.csv, history.png)")
 
 
 if __name__ == "__main__":

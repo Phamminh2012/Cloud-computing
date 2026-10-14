@@ -53,16 +53,41 @@ docker compose restart prediction-worker   # picks up models/production.json
 | Flink UI | http://localhost:8082 |
 | Schema Registry | http://localhost:8085/subjects |
 | Iceberg REST catalog (Postgres-backed) | http://localhost:8181 |
+| S3 file browser (SeaweedFS, no login, localhost only) | http://localhost:8888/buckets/lakehouse/ |
 
 Station probabilities appear about 10 minutes after start, once the first 5-minute heartbeats pass the watermark.
 
-Tests (no Docker needed): `for t in collector.test_collector bridge.test_bridge features.test_station_features ml.test_labels; do venv/bin/python -m $t; done`
+Tests (no Docker needed): `for t in collector.test_collector bridge.test_bridge features.test_station_features ml.test_labels ml.test_history ml.test_report; do venv/bin/python -m $t; done`
 
 Re-running `docker compose up` is safe: `kafka-init` skips existing topics and `flink-submit` skips jobs that are running or restarting.
 
 Map tiles come from OSM France (no API key) and address search from Photon, because `tile.openstreetmap.org` and Nominatim are blocked on some networks.
 
 Changed Flink logic, or restarted Flink without a savepoint? Run `scripts/reset_stream.sh`. It rebuilds all streaming state from Bronze and **deletes Kafka data and the streaming Iceberg tables**.
+
+## Retrain the model
+
+The archive publishes a month after it ends, so retrain once a month, on the whole history in S3, up to the last completed month. From the project root, with the stack up (`docker compose up -d`):
+
+```bash
+set -a; . ./.env; set +a                                           # once per terminal
+venv/bin/python -m ml.history --months 2025-09:latest              # download months not yet in S3 (skips existing; skips a month not published yet)
+venv/bin/python -m ml.build_dataset --source history --months 2025-09:latest   # rebuild gold.training_dataset (new Iceberg snapshot)
+venv/bin/python -m ml.train                                        # train, evaluate, promote only if it passes the rule
+docker compose restart prediction-worker                           # the worker loads the model at startup
+```
+
+`scripts/retrain_monthly.sh` runs all four steps. `latest` means the last completed calendar month, so a month still running is never imported. Set `HISTORY_START` to change where the history begins. After `pip install -r requirements-ml.txt` (it now includes matplotlib), every `ml.train` run appends its results to `model_output/`:
+
+| File | Content |
+|---|---|
+| `model_output/runs.csv` | One row per run, appended: model version, dataset snapshot, split sizes, promoted yes/no, and PR-AUC, ROC-AUC, F1, precision, recall, Brier for persistence, Logistic Regression and XGBoost |
+| `model_output/history.png` | PR-AUC and ROC-AUC of every run side by side, to see whether retraining helps or the model degrades |
+| `model_output/<model_version>/training_curve.png` | XGBoost log loss and PR-AUC per boosting round, train sample vs validation, with the early-stopping round |
+| `model_output/<model_version>/pr_curve.png`, `roc_curve.png` | Precision-recall and ROC curves on the test set, all three models |
+| `model_output/<model_version>/calibration.png`, `metadata.json` | Predicted vs observed full rate, and the run's full metadata |
+
+Logistic Regression has no per-round loss, so the loss curve covers XGBoost only. Compare runs in `history.png` before trusting a new model: the test period moves later with each month of data, so scores are not strictly like for like.
 
 Retrain on your own collected data later: `python -m ml.build_dataset --source silver && python -m ml.train`.
 

@@ -7,5 +7,4 @@ dist/
 *.tfstate*
 config/aws.env
 
-MINH_REVIEW.md
-CLAUDE.md
+

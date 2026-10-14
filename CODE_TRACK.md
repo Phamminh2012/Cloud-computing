@@ -108,6 +108,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
 - **`history.py`:** imports monthly Parquet files from the bike-sharing-history archive (Lyon/JCDecaux, ~12-minute snapshots) **unchanged into Bronze** under `bronze/external/...`, then `normalize()`s them to the Silver observation shape.
   - The station ID is the number prefix of the JCDecaux name (`"1024 - ROUVILLE"` → `1024`), which equals the live GBFS `station_id`. 458 of the 465 stations match.
   - `status == OPEN` fills in the operational flags.
+- **Monthly routine:** `scripts/retrain_monthly.sh` runs `history` → `build_dataset` → `train` over `HISTORY_START:latest`. `latest` is the last completed calendar month. `import_months` skips existing files and, on HTTP 404 (not published yet), skips with a message. `load_observations` only reads months present in Bronze.
 - **`labels.py`:**
   - `add_labels()`: the label is the dock count **as of t + horizon** (`merge_asof` backward per station) == 0.
   - A label is valid only if the system was observed near t + horizon (`system_observed_near`, ±`LABEL_EVIDENCE_TOLERANCE_MINUTES`), so a collection gap cannot carry a stale value forward.
@@ -122,6 +123,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
   - **Threshold:** best-F1 on validation, then applied to test unchanged.
   - **Outputs:** writes `models/<version>/model.json` + `metadata.json`. The metadata records the version, training window, `training_dataset_snapshot_id`, feature version, hyperparameters, metrics, git commit and creation time.
   - **Promotion:** updates `models/production.json` **only if** XGBoost beats Logistic Regression on validation PR-AUC and reaches at least `MIN_PR_AUC`.
+- **`report.py`:** called at the end of `train.py`. Appends the run to `model_output/runs.csv` and writes the loss, PR, ROC and calibration plots and `history.png`. XGBoost also evaluates a 200k-row train sample each round, only so the loss curve can show train vs validation. Early stopping still watches the validation set. `MODEL_OUTPUT_DIR` changes the folder.
 - **`lakehouse.py`:** PyIceberg catalog. REST plus the local S3 store by default; `ICEBERG_CATALOG_TYPE=glue` on AWS.
 
 ## 7. Serving: `serving/`
@@ -138,7 +140,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
   - `GET /predictions/{system_id}/{station_id}` returns one station.
   - Risk labels (`LOW` / `MEDIUM` / `HIGH` / `UNAVAILABLE` / `UNKNOWN`) are a **business rule** applied here with configurable thresholds, not part of the model.
 - **`map.html`:** Leaflet with OSM France tiles (no API key; tile.openstreetmap.org is blocked on some networks). Stations are colored by risk.
-  - "From" comes from a map click or an address. "Destination" is geocoded with Photon (OSM data), limited to the system's area.
+  - "From" and "Destination" each have their own **Set** button. Type an address (geocoded with Photon, OSM data, limited to the system's area) or click the map: a click fills the field you last used, then moves on to Destination. The route is drawn once both are set.
   - The bike route comes from OSRM (`routing.openstreetmap.de`). The page shows the 4 nearest stations to the destination and highlights the lowest-risk one.
   - The horizon stays fixed at 20 minutes (MVP rule); the ride ETA is shown for context only.
 
@@ -147,6 +149,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
 - **`docker-compose.yml`:** the full local stack.
   - Init jobs: `s3-init` creates the bucket, `kafka-init` creates topics with 3 partitions, `dynamodb-init` creates the table, and `flink-submit` submits the jobs.
   - `catalog-db` (Postgres 16) stores the Iceberg catalog; `iceberg-rest` is built from `iceberg-rest/Dockerfile` (the stock fixture image plus the Postgres JDBC driver). The fixture's default SQLite catalog failed with `SQLITE_BUSY` when Job C committed to several tables at once, which kept Job C in a restart loop.
+  - SeaweedFS also serves a file browser on `127.0.0.1:8888` (`/buckets/lakehouse/` shows Bronze, `warehouse/` and `models/`). It has no authentication, so it is bound to localhost and must not be exposed on AWS. The S3 API on port 9000 needs the `local`/`local` credentials.
   - SeaweedFS replaces MinIO, whose images are no longer public. DynamoDB Local keeps a single code path for the online store.
 - **`infra/base/main.tf`** (always on):
   - S3 bucket (public access blocked; Bronze moves to Infrequent Access after 30 days) and Glue databases `bronze/silver/gold`.

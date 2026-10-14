@@ -24,7 +24,7 @@ ENV = os.environ
 FEATURE_SCHEMA = json.load(open(ENV.get("FEATURE_SCHEMA_PATH", "/opt/pipeline/schemas/station_feature_v1.avsc")))
 
 
-def avro_columns(schema: dict) -> list:
+def avro_columns(schema: dict) -> list: # flink type
     """[(name, sql_type, type_info)] from the Avro contract, so the Flink table cannot drift from it."""
     columns = []
     for field in schema["fields"]:

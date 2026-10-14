@@ -19,6 +19,7 @@
   label { display:block; font-weight:600; margin:12px 0 4px; }
   input { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; }
   button { margin-top:12px; width:100%; padding:10px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  .field { display:flex; gap:6px; } .field button { width:auto; margin:0; padding:0 12px; white-space:nowrap; }
   .hint { color:var(--muted); font-size:12px; margin-top:4px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:10px; }
   .row { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
@@ -38,11 +39,12 @@
   <p class="sub">Probability that a station has <b>zero free docks in 20 minutes</b>.</p>
   <form id="trip">
     <label for="from">From</label>
-    <input id="from" placeholder="Click the map, or type an address">
+    <div class="field"><input id="from" placeholder="Type an address, or click the map">
+      <button type="button" id="set-from">Set start</button></div>
     <label for="to">Destination</label>
-    <input id="to" placeholder="e.g. Place Bellecour" required>
-    <button type="submit">Check docks near destination</button>
-    <div class="hint">Forecast horizon is fixed at 20 minutes (MVP), whatever your travel time.</div>
+    <div class="field"><input id="to" placeholder="e.g. Place Bellecour">
+      <button type="button" id="set-to">Set destination</button></div>
+    <div class="hint">Click the map to fill the field you last used. The route appears once both points are set. Forecast horizon is fixed at 20 minutes (MVP).</div>
   </form>
   <div id="trip-result"></div>
   <div class="legend card">
@@ -106,43 +108,59 @@ async function bikeRoute(a, b) {
   return data.routes?.[0];
 }
 
-map.on("click", e => {
-  origin = [e.latlng.lat, e.latlng.lng];
-  document.getElementById("from").value = `${origin[0].toFixed(5)}, ${origin[1].toFixed(5)}`;
-  tripLayer.clearLayers(); L.marker(origin).addTo(tripLayer).bindPopup("Start").openPopup();
-});
+const COORDS = /^-?\d+\.\d+, -?\d+\.\d+$/;
+let dest = null, active = "from";  // active = which field a map click fills
+const field = kind => document.getElementById(kind);
+field("from").addEventListener("focus", () => active = "from");
+field("to").addEventListener("focus", () => active = "to");
 
-document.getElementById("trip").addEventListener("submit", async ev => {
-  ev.preventDefault();
+async function setPoint(kind) {
+  const text = field(kind).value.trim();
+  if (!text) return;
+  const point = COORDS.test(text) ? text.split(",").map(Number) : await geocode(text);
+  if (kind === "from") origin = point; else dest = point;
+  render();
+}
+
+async function render() {
   const out = document.getElementById("trip-result");
-  out.innerHTML = `<div class="card">Searching…</div>`;
-  try {
-    const fromText = document.getElementById("from").value.trim();
-    const start = fromText && !/^-?\d+\.\d+, -?\d+\.\d+$/.test(fromText) ? await geocode(fromText) : origin;
-    const dest = await geocode(document.getElementById("to").value);
-    tripLayer.clearLayers();
-    L.marker(dest).addTo(tripLayer).bindPopup("Destination");
-    let eta = "";
-    if (start) {
-      L.marker(start).addTo(tripLayer).bindPopup("Start");
-      const r = await bikeRoute(start, dest);
-      if (r) {
-        L.geoJSON(r.geometry, {style:{color:"#2f6fde", weight:5, opacity:.8}}).addTo(tripLayer);
-        eta = `Bike ride ≈ <b>${Math.round(r.duration / 60)} min</b>, ${(r.distance / 1000).toFixed(1)} km.`;
-      }
-    }
-    const nearest = stations.map(s => ({...s, d: distanceM(dest, [s.lat, s.lon])}))
-      .sort((a, b) => a.d - b.d).slice(0, 4);
-    const usable = nearest.filter(s => s.full_probability != null && s.risk !== "UNAVAILABLE");
-    const best = usable.sort((a, b) => a.full_probability - b.full_probability)[0];
-    map.fitBounds(L.latLngBounds([dest, ...(start ? [start] : []), ...nearest.map(s => [s.lat, s.lon])]).pad(0.2));
-    out.innerHTML = (eta ? `<div class="card">${eta}</div>` : "") + nearest.map(s => `
-      <div class="card ${s === best ? "best" : ""}">
-        <div class="row"><b>${esc(s.name)}</b><span class="pill ${s.risk}">${s.risk}</span></div>
-        <div class="row"><span>${Math.round(s.d)} m from destination</span><span>Full in 20 min: <b>${pct(s.full_probability)}</b></span></div>
-        <div class="hint">Free docks now: ${s.current_docks_available ?? "–"} / ${s.capacity ?? "?"}${s === best ? " · lowest risk nearby" : ""}</div>
-      </div>`).join("");
-  } catch (e) { out.innerHTML = `<div class="card">${esc(e.message)}</div>`; }
+  tripLayer.clearLayers();
+  if (origin) L.marker(origin).addTo(tripLayer).bindPopup("Start");
+  if (dest) L.marker(dest).addTo(tripLayer).bindPopup("Destination");
+  const points = [origin, dest].filter(Boolean);
+  if (!dest) { out.innerHTML = ""; if (origin) map.setView(origin, Math.max(map.getZoom(), 15)); return; }
+  let eta = "";
+  if (origin) {
+    const r = await bikeRoute(origin, dest);
+    if (r) {
+      L.geoJSON(r.geometry, {style:{color:"#2f6fde", weight:5, opacity:.8}}).addTo(tripLayer);
+      eta = `Bike ride ≈ <b>${Math.round(r.duration / 60)} min</b>, ${(r.distance / 1000).toFixed(1)} km.`;
+    } else eta = "No bike route found between these points.";
+  }
+  const nearest = stations.map(s => ({...s, d: distanceM(dest, [s.lat, s.lon])}))
+    .sort((a, b) => a.d - b.d).slice(0, 4);
+  const usable = nearest.filter(s => s.full_probability != null && s.risk !== "UNAVAILABLE");
+  const best = usable.sort((a, b) => a.full_probability - b.full_probability)[0];
+  map.fitBounds(L.latLngBounds([...points, ...nearest.map(s => [s.lat, s.lon])]).pad(0.2));
+  out.innerHTML = (eta ? `<div class="card">${eta}</div>` : "") + nearest.map(s => `
+    <div class="card ${s === best ? "best" : ""}">
+      <div class="row"><b>${esc(s.name)}</b><span class="pill ${s.risk}">${s.risk}</span></div>
+      <div class="row"><span>${Math.round(s.d)} m from destination</span><span>Full in 20 min: <b>${pct(s.full_probability)}</b></span></div>
+      <div class="hint">Free docks now: ${s.current_docks_available ?? "–"} / ${s.capacity ?? "?"}${s === best ? " · lowest risk nearby" : ""}</div>
+    </div>`).join("");
+}
+
+const run = kind => setPoint(kind).catch(e =>
+  document.getElementById("trip-result").innerHTML = `<div class="card">${esc(e.message)}</div>`);
+document.getElementById("set-from").addEventListener("click", () => run("from"));
+document.getElementById("set-to").addEventListener("click", () => run("to"));
+document.getElementById("trip").addEventListener("submit", ev => { ev.preventDefault(); run(active); });
+
+map.on("click", e => {  // fill the active field, then move on to the destination
+  const point = [e.latlng.lat, e.latlng.lng], kind = active;
+  field(kind).value = `${point[0].toFixed(5)}, ${point[1].toFixed(5)}`;
+  if (kind === "from") { origin = point; active = "to"; field("to").focus(); } else dest = point;
+  render();
 });
 
 loadStations();

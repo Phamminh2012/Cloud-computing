@@ -5,11 +5,14 @@ Files are copied unchanged into Bronze (bronze/external/...) for reproducibility
 into the same observation shape as Silver so the shared feature/label code applies.
 
 Run: python -m ml.history --months 2025-10:2026-09     (imports into Bronze)
+     python -m ml.history --months 2025-09:latest       (up to the last completed month; a month is published after it ends)
 """
 import argparse
 import io
 import os
+import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 import pandas as pd
 
@@ -22,9 +25,15 @@ HISTORY_PROVIDER = os.environ.get("HISTORY_PROVIDER", "jcdecaux")
 MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
-def month_range(spec: str) -> list:
-    """'2025-10:2026-09' -> [(2025, 10), ..., (2026, 9)]"""
-    start, end = (tuple(map(int, part.split("-"))) for part in spec.split(":"))
+def month_range(spec: str, today: datetime = None) -> list:
+    """'2025-10:2026-09' -> [(2025, 10), ..., (2026, 9)]. The end may be 'latest' = the last completed month."""
+    start_text, end_text = spec.split(":")
+    start = tuple(map(int, start_text.split("-")))
+    if end_text == "latest":
+        today = today or datetime.now(timezone.utc)
+        end = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
+    else:
+        end = tuple(map(int, end_text.split("-")))
     months, (y, m) = [], start
     while (y, m) <= end:
         months.append((y, m))
@@ -36,16 +45,26 @@ def bronze_key(year: int, month: int) -> str:
     return f"bronze/external/bike-sharing-history/{HISTORY_CITY}/{HISTORY_PROVIDER}/{year}/{MONTH_NAMES[month - 1]}.parquet"
 
 
-def import_months(months: list, s3) -> None:
-    existing = {o["Key"] for o in s3.list_objects_v2(
+def existing_keys(s3) -> set:
+    return {o["Key"] for o in s3.list_objects_v2(
         Bucket=BRONZE_BUCKET, Prefix=f"bronze/external/bike-sharing-history/{HISTORY_CITY}/").get("Contents", [])}
+
+
+def import_months(months: list, s3) -> None:
+    existing = existing_keys(s3)
     for year, month in months:
         key = bronze_key(year, month)
         if key in existing:
             continue
         url = HISTORY_URL.format(city=HISTORY_CITY, provider=HISTORY_PROVIDER, year=year, month=MONTH_NAMES[month - 1])
-        with urllib.request.urlopen(url, timeout=120) as resp:
-            s3.put_object(Bucket=BRONZE_BUCKET, Key=key, Body=resp.read())
+        try:
+            with urllib.request.urlopen(url, timeout=120) as resp:
+                s3.put_object(Bucket=BRONZE_BUCKET, Key=key, Body=resp.read())
+        except urllib.error.HTTPError as err:
+            if err.code != 404:
+                raise
+            print(f"not published yet, skipped: {url}")  # the archive publishes a month after it ends
+            continue
         print(f"imported {url} -> s3://{BRONZE_BUCKET}/{key}")
 
 
@@ -74,6 +93,11 @@ def normalize(raw: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_observations(months: list, s3) -> pd.DataFrame:
+    available = existing_keys(s3)
+    months = [(y, m) for y, m in months if bronze_key(y, m) in available]
+    if not months:
+        raise SystemExit("no history months in Bronze: run python -m ml.history first")
+    print(f"history months: {months[0]} .. {months[-1]} ({len(months)})")
     frames = [pd.read_parquet(io.BytesIO(s3.get_object(Bucket=BRONZE_BUCKET, Key=bronze_key(y, m))["Body"].read()))
               for y, m in months]
     return normalize(pd.concat(frames, ignore_index=True))

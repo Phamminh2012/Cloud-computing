@@ -5,3 +5,4 @@ pandas
 pyarrow
 pyiceberg[pyarrow]
 scikit-learn
+matplotlib
