@@ -1,0 +1,165 @@
+# Local end-to-end stack. The AWS session box runs the streaming part of this same file
+# (see infra/session), with S3/Glue/DynamoDB replacing s3, iceberg-rest and dynamodb.
+x-pipeline: &pipeline
+  build: .
+  image: gbfs-pipeline:latest
+  env_file: config/local.env
+  restart: unless-stopped
+
+x-flink: &flink
+  build: { context: ., dockerfile: flink/Dockerfile }
+  image: gbfs-flink:latest
+  env_file: config/local.env
+  restart: unless-stopped
+
+services:
+  # ---------- storage ----------
+  s3:  # SeaweedFS S3 gateway (MinIO no longer publishes public images); stands in for Amazon S3
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -s3 -s3.port=9000 -s3.config=/etc/seaweedfs/s3.json
+    ports: ["9000:9000"]
+    volumes: [s3-data:/data, ./config/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro]
+
+  s3-init:
+    image: amazon/aws-cli:latest
+    depends_on: [s3]
+    env_file: config/local.env
+    entrypoint: >
+      sh -c "until aws --endpoint-url http://s3:9000 s3 ls >/dev/null 2>&1; do sleep 1; done;
+             aws --endpoint-url http://s3:9000 s3 mb s3://lakehouse 2>/dev/null; echo bucket ready"
+
+  iceberg-rest:
+    image: apache/iceberg-rest-fixture:1.9.2
+    depends_on: [s3]
+    ports: ["8181:8181"]
+    environment:
+      CATALOG_WAREHOUSE: s3://lakehouse/warehouse
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://s3:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      CATALOG_URI: jdbc:sqlite:file:/catalog/iceberg.db
+      CATALOG_JDBC_USER: user
+      CATALOG_JDBC_PASSWORD: password
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      AWS_REGION: us-east-1
+    user: root
+    volumes: [iceberg-catalog:/catalog]
+
+  dynamodb:  # DynamoDB Local: same API as AWS, so serving code has a single code path
+    image: amazon/dynamodb-local:latest
+    command: -jar DynamoDBLocal.jar -sharedDb -dbPath /home/dynamodblocal/data
+    user: root
+    ports: ["8001:8000"]
+    volumes: [dynamodb-data:/home/dynamodblocal/data]
+
+  dynamodb-init:
+    image: amazon/aws-cli:latest
+    depends_on: [dynamodb]
+    env_file: config/local.env
+    entrypoint: >
+      sh -c "until aws --endpoint-url http://dynamodb:8000 dynamodb list-tables >/dev/null 2>&1; do sleep 1; done;
+             aws --endpoint-url http://dynamodb:8000 dynamodb create-table --table-name station_latest --attribute-definitions AttributeName=station_key,AttributeType=S --key-schema AttributeName=station_key,KeyType=HASH --billing-mode PAY_PER_REQUEST >/dev/null 2>&1;
+             echo table ready"
+
+  # ---------- streaming transport ----------
+  kafka:
+    image: apache/kafka:3.9.1
+    ports: ["29092:29092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_RETENTION_HOURS: 168
+    volumes: [kafka-data:/var/lib/kafka/data]
+
+  kafka-init:  # explicit topics: Flink sources fail on missing topics, and station topics are keyed by system_id:station_id
+    image: apache/kafka:3.9.1
+    depends_on: [kafka]
+    env_file: config/local.env
+    entrypoint: >
+      sh -c "until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null 2>&1; do sleep 1; done;
+             for t in $$TOPIC_RAW_STATUS $$TOPIC_RAW_INFO $$TOPIC_SILVER $$TOPIC_FEATURES $$TOPIC_PREDICTIONS $$TOPIC_QUARANTINE; do
+               /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1;
+             done"
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.9.2
+    depends_on: [kafka]
+    ports: ["8085:8081"]
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka:9092
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+
+  # ---------- stream processing ----------
+  jobmanager:
+    <<: *flink
+    command: jobmanager
+    ports: ["8082:8081"]
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        parallelism.default: 2
+        jobmanager.memory.process.size: 1200m
+
+  taskmanager:
+    <<: *flink
+    command: taskmanager
+    depends_on: [jobmanager]
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 8
+        taskmanager.memory.process.size: 3500m
+        taskmanager.memory.managed.fraction: 0.2
+
+  flink-submit:  # one-shot: submits jobs A, B, C (idempotent)
+    <<: *flink
+    restart: on-failure
+    depends_on:
+      kafka-init: { condition: service_completed_successfully }
+      s3-init: { condition: service_completed_successfully }
+      jobmanager: { condition: service_started }
+      taskmanager: { condition: service_started }
+      schema-registry: { condition: service_started }
+      iceberg-rest: { condition: service_started }
+    entrypoint: ["/opt/pipeline/jobs/submit.sh"]
+
+  # ---------- ingestion ----------
+  collector:  # local stand-in for EventBridge + Lambda
+    <<: *pipeline
+    depends_on: { s3-init: { condition: service_completed_successfully } }
+    command: python -m collector.collector
+
+  bronze-bridge:
+    <<: *pipeline
+    depends_on: { s3-init: { condition: service_completed_successfully }, kafka-init: { condition: service_completed_successfully } }
+    command: python -m bridge.bridge
+
+  # ---------- serving ----------
+  prediction-worker:
+    <<: *pipeline
+    depends_on: { kafka: { condition: service_started }, schema-registry: { condition: service_started }, dynamodb-init: { condition: service_completed_successfully } }
+    command: python -m serving.worker
+
+  api:
+    <<: *pipeline
+    depends_on: { dynamodb-init: { condition: service_completed_successfully } }
+    ports: ["8000:8000"]
+    command: python -m serving.api
+
+volumes:
+  s3-data:
+  iceberg-catalog:
+  dynamodb-data:
+  kafka-data:

@@ -1,0 +1,8 @@
+venv/
+.env
+__pycache__/
+gbfs_output/
+dist/
+.terraform/
+*.tfstate*
+config/aws.env

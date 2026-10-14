@@ -1,0 +1,5 @@
+# Runtime services (collector, bridge, worker, api)
+boto3
+confluent-kafka[avro,schemaregistry]
+xgboost
+numpy

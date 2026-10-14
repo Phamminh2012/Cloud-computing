@@ -1,0 +1,7 @@
+# Laptop: history import, dataset building, training
+-r requirements.txt
+duckdb
+pandas
+pyarrow
+pyiceberg[pyarrow]
+scikit-learn

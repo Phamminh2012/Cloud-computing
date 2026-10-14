@@ -1,0 +1,101 @@
+# GBFS Dock Forecast
+
+Streaming lakehouse for bike-share stations: it collects live GBFS data (default: **Vélo'v, Lyon**), validates and processes it with Kafka + Flink, stores Bronze/Silver/Gold layers in Apache Iceberg, and serves a map that answers:
+
+> *"If I ride to this destination, what's the probability the nearby stations have **zero free docks in 20 minutes**?"*
+
+```
+GBFS ─► collector ─► Bronze (S3, raw JSON)
+                         │  bronze-bridge (replay = normal path)
+                         ▼
+                 Kafka gbfs.raw.station-status
+                         │  Flink Job A: validate · quarantine · dedup
+                         ▼
+                 Kafka station.observations.silver (Avro) ──► Iceberg silver.*
+                         │  Flink Job B: keyed state · lags · rolling stats · 5-min heartbeats
+                         ▼
+                 Kafka station.features.gold (Avro) ───────► Iceberg gold.station_features
+                         │  prediction worker (XGBoost)
+                         ▼
+                 Kafka station.predictions ─► Iceberg gold.predictions
+                                           └► DynamoDB station_latest ─► API + map
+```
+
+The model is **pretrained on ~13 months of Lyon history** (12-minute snapshots from [bike-sharing-history](https://github.com/MaxHalford/bike-sharing-history)). On the newest 10% of rows (held out, chronological):
+
+| Model | PR-AUC | ROC-AUC | Brier | PR-AUC on stations *not full now* |
+|---|---|---|---|---|
+| Persistence ("full stays full") | 0.614 | 0.877 | 0.0330 | 0.018 |
+| Logistic Regression | 0.655 | 0.977 | 0.0647 | 0.256 |
+| **XGBoost (promoted)** | **0.847** | **0.985** | **0.0237** | **0.319** |
+
+Lower Brier is better. The last column shows the useful case: a station that is not full yet but will be. There the base rate is 1.8%.
+
+## Run locally
+
+Requires Docker (≈8 GB RAM for Docker) and Python 3.11+.
+
+```bash
+python3 -m venv venv && venv/bin/pip install -r requirements-ml.txt
+docker compose up -d --build           # whole stack; first build compiles PyFlink (~5 min)
+
+# pretrain (once): import history into Bronze, build gold.training_dataset, train + promote
+set -a; . ./.env.example; set +a
+venv/bin/python -m ml.history --months 2025-09:2026-09
+venv/bin/python -m ml.build_dataset --source history --months 2025-09:2026-09
+venv/bin/python -m ml.train
+docker compose restart prediction-worker   # picks up models/production.json
+```
+
+| What | Where |
+|---|---|
+| Map + API | http://localhost:8000 (`/stations`, `/predictions/{system_id}/{station_id}`) |
+| Flink UI | http://localhost:8082 |
+| Schema Registry | http://localhost:8085/subjects |
+| Iceberg REST catalog | http://localhost:8181 |
+
+Station probabilities appear about 10 minutes after start, once the first 5-minute heartbeats pass the watermark.
+
+Tests (no Docker needed): `for t in collector.test_collector bridge.test_bridge features.test_station_features ml.test_labels; do venv/bin/python -m $t; done`
+
+Changed Flink logic, or restarted Flink without a savepoint? Run `scripts/reset_stream.sh`. It rebuilds all streaming state from Bronze and **deletes Kafka data and the streaming Iceberg tables**.
+
+Retrain on your own collected data later: `python -m ml.build_dataset --source silver && python -m ml.train`.
+
+## Deploy to AWS (cheapest setup)
+
+Two Terraform stacks. `infra/base` stays on (~$1–3/month). `infra/session` is the Kafka/Flink box you start for a demo and destroy afterwards (~$0.08/hour, and it self-terminates after 2 h).
+
+```bash
+scripts/package.sh                                   # dist/lambda.zip + dist/repo.tar.gz
+cd infra/base && terraform init && terraform apply -var alert_email=you@example.com
+# -> outputs: bucket, map_url. The collector Lambda now archives Bronze every minute.
+
+# copy the trained model to AWS (from the local S3 store)
+aws --endpoint-url http://localhost:9000 s3 cp s3://lakehouse/models/ ./dist/models --recursive
+aws s3 cp ./dist/models s3://<bucket>/models --recursive
+
+cd ../session && terraform init && terraform apply  # demo: open map_url after ~10-15 min
+terraform destroy                                    # stop paying
+```
+
+| Concern | Local | AWS |
+|---|---|---|
+| Collector | container loop | Lambda + EventBridge Scheduler (1/min) |
+| Object store | SeaweedFS | S3 |
+| Catalog | Iceberg REST | Glue Data Catalog |
+| Kafka, Schema Registry, Flink | containers | same containers on one EC2 session box |
+| Online store | DynamoDB Local | DynamoDB (on-demand) |
+| API + map | container | Lambda Function URL |
+| Alerts / budget | — | CloudWatch alarm → SNS email, $10 budget alert |
+
+MSK and Managed Flink are skipped because together they cost about $850/month even when idle. The Flink jobs and Kafka topics would move to them unchanged.
+
+## Configuration
+
+- **Containers:** `config/local.env` (+ `config/aws.env` on the session box, written by Terraform user-data).
+- **Host tools:** `.env.example`.
+- **Change city:** set `GBFS_URL`, `SYSTEM_ID`, `CITY_ID`, `COUNTRY` and `TIMEZONE`. No code change needed. GBFS v1, v2 and v3 are all supported.
+- **Forecast horizon:** `FORECAST_HORIZON_MINUTES` (default 20).
+
+See [CODE_TRACK.md](CODE_TRACK.md) for how every part works.

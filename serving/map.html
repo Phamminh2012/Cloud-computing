@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dock Forecast</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root { --bg:#fff; --fg:#1d232a; --muted:#5f6b76; --card:#f5f7f9; --line:#dde3e8;
+          --low:#2e9d5b; --medium:#e09a1a; --high:#d4413a; --na:#8a949c; --accent:#2f6fde; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14181c; --fg:#e7ecef; --muted:#9aa6b0; --card:#1d2329; --line:#2c343b; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg);
+         display:grid; grid-template-columns:360px 1fr; height:100vh; }
+  aside { padding:16px; overflow:auto; border-right:1px solid var(--line); }
+  #map { height:100vh; }
+  h1 { font-size:18px; margin:0 0 4px; } .sub { color:var(--muted); margin:0 0 16px; }
+  label { display:block; font-weight:600; margin:12px 0 4px; }
+  input { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; }
+  button { margin-top:12px; width:100%; padding:10px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  .hint { color:var(--muted); font-size:12px; margin-top:4px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:10px; }
+  .row { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+  .pill { font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; color:#fff; white-space:nowrap; }
+  .LOW{background:var(--low)} .MEDIUM{background:var(--medium)} .HIGH{background:var(--high)} .UNAVAILABLE,.UNKNOWN{background:var(--na)}
+  .best { outline:2px solid var(--accent); }
+  .legend span { display:inline-block; margin-right:10px; font-size:12px; color:var(--muted); }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  #status { color:var(--muted); font-size:12px; margin-top:12px; }
+  @media (max-width: 760px) { body { grid-template-columns:1fr; grid-template-rows:auto 60vh; height:auto; }
+    aside { border-right:0; border-bottom:1px solid var(--line); } #map { height:60vh; } }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Will my dock be full?</h1>
+  <p class="sub">Probability that a station has <b>zero free docks in 20 minutes</b>.</p>
+  <form id="trip">
+    <label for="from">From</label>
+    <input id="from" placeholder="Click the map, or type an address">
+    <label for="to">Destination</label>
+    <input id="to" placeholder="e.g. Place Bellecour" required>
+    <button type="submit">Check docks near destination</button>
+    <div class="hint">Forecast horizon is fixed at 20 minutes (MVP), whatever your travel time.</div>
+  </form>
+  <div id="trip-result"></div>
+  <div class="legend card">
+    <span><i style="background:var(--low)"></i>Low</span><span><i style="background:var(--medium)"></i>Medium</span>
+    <span><i style="background:var(--high)"></i>High</span><span><i style="background:var(--na)"></i>No forecast</span>
+  </div>
+  <div id="status">Loading stations…</div>
+</aside>
+<div id="map"></div>
+<script>
+const SYSTEM_ID = "__SYSTEM_ID__";
+const COLORS = {LOW:"#2e9d5b", MEDIUM:"#e09a1a", HIGH:"#d4413a", UNAVAILABLE:"#8a949c", UNKNOWN:"#8a949c"};
+const map = L.map("map");
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+  {maxZoom:19, attribution:"&copy; OpenStreetMap contributors"}).addTo(map);
+const stationLayer = L.layerGroup().addTo(map), tripLayer = L.layerGroup().addTo(map);
+let stations = [], origin = null, fitted = false;
+
+const pct = p => p == null ? "–" : Math.round(p * 100) + "%";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function popup(s) {
+  return `<b>${esc(s.name)}</b><br>Free docks now: <b>${s.current_docks_available ?? "–"}</b> / ${s.capacity ?? "?"}<br>
+          Full in 20 min: <b>${pct(s.full_probability)}</b> <span class="pill ${s.risk}">${s.risk}</span>
+          ${s.prediction_time ? `<br><small>as of ${new Date(s.prediction_time).toLocaleTimeString()}</small>` : ""}`;
+}
+
+async function loadStations() {
+  try {
+    stations = await (await fetch("stations")).json();
+    stationLayer.clearLayers();
+    for (const s of stations) {
+      L.circleMarker([s.lat, s.lon], {radius:6, weight:1, color:"#fff", fillColor:COLORS[s.risk], fillOpacity:.9})
+        .bindPopup(popup(s)).addTo(stationLayer);
+    }
+    if (!fitted && stations.length) { map.fitBounds(stations.map(s => [s.lat, s.lon])); fitted = true; }
+    const forecasted = stations.filter(s => s.full_probability != null).length;
+    document.getElementById("status").textContent =
+      `${stations.length} stations · ${forecasted} with a forecast · updated ${new Date().toLocaleTimeString()}`;
+  } catch (e) { document.getElementById("status").textContent = "Could not load stations: " + e; }
+}
+
+function distanceM(a, b) {
+  const r = Math.PI / 180, dLat = (b[0]-a[0])*r, dLon = (b[1]-a[1])*r;
+  const h = Math.sin(dLat/2)**2 + Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLon/2)**2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+}
+
+async function geocode(text) {
+  const b = L.latLngBounds(stations.map(s => [s.lat, s.lon])).pad(0.2);
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&bounded=1&q=${encodeURIComponent(text)}` +
+              `&viewbox=${b.getWest()},${b.getNorth()},${b.getEast()},${b.getSouth()}`;
+  const [hit] = await (await fetch(url)).json();
+  if (!hit) throw new Error(`"${text}" not found in this city`);
+  return [parseFloat(hit.lat), parseFloat(hit.lon)];
+}
+
+async function bikeRoute(a, b) {
+  const url = `https://routing.openstreetmap.de/routed-bike/route/v1/bike/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`;
+  const data = await (await fetch(url)).json();
+  return data.routes?.[0];
+}
+
+map.on("click", e => {
+  origin = [e.latlng.lat, e.latlng.lng];
+  document.getElementById("from").value = `${origin[0].toFixed(5)}, ${origin[1].toFixed(5)}`;
+  tripLayer.clearLayers(); L.marker(origin).addTo(tripLayer).bindPopup("Start").openPopup();
+});
+
+document.getElementById("trip").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const out = document.getElementById("trip-result");
+  out.innerHTML = `<div class="card">Searching…</div>`;
+  try {
+    const fromText = document.getElementById("from").value.trim();
+    const start = fromText && !/^-?\d+\.\d+, -?\d+\.\d+$/.test(fromText) ? await geocode(fromText) : origin;
+    const dest = await geocode(document.getElementById("to").value);
+    tripLayer.clearLayers();
+    L.marker(dest).addTo(tripLayer).bindPopup("Destination");
+    let eta = "";
+    if (start) {
+      L.marker(start).addTo(tripLayer).bindPopup("Start");
+      const r = await bikeRoute(start, dest);
+      if (r) {
+        L.geoJSON(r.geometry, {style:{color:"#2f6fde", weight:5, opacity:.8}}).addTo(tripLayer);
+        eta = `Bike ride ≈ <b>${Math.round(r.duration / 60)} min</b>, ${(r.distance / 1000).toFixed(1)} km.`;
+      }
+    }
+    const nearest = stations.map(s => ({...s, d: distanceM(dest, [s.lat, s.lon])}))
+      .sort((a, b) => a.d - b.d).slice(0, 4);
+    const usable = nearest.filter(s => s.full_probability != null && s.risk !== "UNAVAILABLE");
+    const best = usable.sort((a, b) => a.full_probability - b.full_probability)[0];
+    map.fitBounds(L.latLngBounds([dest, ...(start ? [start] : []), ...nearest.map(s => [s.lat, s.lon])]).pad(0.2));
+    out.innerHTML = (eta ? `<div class="card">${eta}</div>` : "") + nearest.map(s => `
+      <div class="card ${s === best ? "best" : ""}">
+        <div class="row"><b>${esc(s.name)}</b><span class="pill ${s.risk}">${s.risk}</span></div>
+        <div class="row"><span>${Math.round(s.d)} m from destination</span><span>Full in 20 min: <b>${pct(s.full_probability)}</b></span></div>
+        <div class="hint">Free docks now: ${s.current_docks_available ?? "–"} / ${s.capacity ?? "?"}${s === best ? " · lowest risk nearby" : ""}</div>
+      </div>`).join("");
+  } catch (e) { out.innerHTML = `<div class="card">${esc(e.message)}</div>`; }
+});
+
+loadStations();
+setInterval(loadStations, 60000);
+</script>
+</body>
+</html>
