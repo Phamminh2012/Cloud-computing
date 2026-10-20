@@ -1,4 +1,5 @@
 -- Job A: raw station events -> structural + semantic validation -> dedup -> Silver Kafka (Avro) | quarantine.
+-- It also validates raw station information (reference data) into the Silver stations topic | quarantine.
 -- ${VARS} are filled by flink/submit.sh (envsubst).
 SET 'table.local-time-zone' = 'UTC';
 SET 'pipeline.name' = 'job-a-raw-to-silver';
@@ -74,6 +75,33 @@ CREATE TABLE silver_observations (
   'value.fields-include' = 'ALL'
 );
 
+-- Station information (reference data): validated here so Silver stations is a trusted table too.
+CREATE TABLE raw_info (
+  raw_json STRING,
+  proc_time AS PROCTIME()
+) WITH (
+  'connector' = 'kafka',
+  'topic' = '${TOPIC_RAW_INFO}',
+  'properties.bootstrap.servers' = '${KAFKA_BOOTSTRAP}',
+  'properties.group.id' = 'job-a-stations',
+  'scan.startup.mode' = 'group-offsets',
+  'properties.auto.offset.reset' = 'earliest',
+  'format' = 'raw'
+);
+
+CREATE TABLE silver_stations (
+  station_key STRING,
+  system_id STRING, city_id STRING, country STRING, timezone STRING, station_id STRING,
+  name STRING, lat DOUBLE, lon DOUBLE, capacity INT, ingested_at STRING
+) WITH (
+  'connector' = 'kafka',
+  'topic' = '${TOPIC_STATIONS_SILVER}',
+  'properties.bootstrap.servers' = '${KAFKA_BOOTSTRAP}',
+  'key.format' = 'raw',
+  'key.fields' = 'station_key',
+  'value.format' = 'json'
+);
+
 -- Structural parsing: typed extraction, anything unparseable becomes NULL and is caught below.
 CREATE TEMPORARY VIEW parsed AS
 SELECT
@@ -125,6 +153,44 @@ SELECT * FROM (
   WHERE error_code IS NULL
 ) WHERE rn = 1;
 
+CREATE TEMPORARY VIEW parsed_info AS
+SELECT
+  raw_json,
+  proc_time,
+  raw_json IS JSON AS is_json,
+  JSON_VALUE(raw_json, '$.system_id') AS system_id,
+  JSON_VALUE(raw_json, '$.city_id') AS city_id,
+  JSON_VALUE(raw_json, '$.country') AS country,
+  JSON_VALUE(raw_json, '$.timezone') AS timezone,
+  JSON_VALUE(raw_json, '$.station_id') AS station_id,
+  JSON_VALUE(raw_json, '$.name') AS name,
+  JSON_VALUE(raw_json, '$.lat' RETURNING DOUBLE NULL ON ERROR) AS lat,
+  JSON_VALUE(raw_json, '$.lon' RETURNING DOUBLE NULL ON ERROR) AS lon,
+  JSON_VALUE(raw_json, '$.capacity' RETURNING INT NULL ON ERROR) AS capacity,
+  JSON_VALUE(raw_json, '$.ingested_at') AS ingested_at
+FROM raw_info;
+
+-- The Lyon feed has a nameless placeholder station at lat/lon 0,0. It is quarantined, not shown or modelled.
+CREATE TEMPORARY VIEW validated_info AS
+SELECT *,
+  CASE
+    WHEN NOT is_json THEN 'SCHEMA_INVALID_JSON'
+    WHEN system_id IS NULL OR city_id IS NULL OR station_id IS NULL THEN 'SCHEMA_MISSING_ID'
+    WHEN lat IS NULL OR lon IS NULL THEN 'SCHEMA_INVALID_LOCATION'
+    WHEN TRIM(system_id) = '' OR TRIM(station_id) = '' THEN 'SEMANTIC_EMPTY_ID'
+    WHEN lat < -90 OR lat > 90 OR lon < -180 OR lon > 180 OR (lat = 0 AND lon = 0) THEN 'SEMANTIC_INVALID_LOCATION'
+    WHEN capacity < 0 THEN 'SEMANTIC_NEGATIVE_CAPACITY'
+  END AS error_code
+FROM parsed_info;
+
+-- The bridge re-publishes the latest station snapshot whenever it restarts: keep one row per station and snapshot.
+CREATE TEMPORARY VIEW deduplicated_info AS
+SELECT * FROM (
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY system_id, station_id, ingested_at ORDER BY proc_time ASC) AS rn
+  FROM validated_info
+  WHERE error_code IS NULL
+) WHERE rn = 1;
+
 EXECUTE STATEMENT SET
 BEGIN
 
@@ -156,5 +222,24 @@ SELECT
   'station_observation_v1',
   '${PIPELINE_VERSION}'
 FROM deduplicated;
+
+INSERT INTO quarantine
+SELECT
+  raw_json,
+  CASE WHEN error_code LIKE 'SCHEMA%' THEN 'SCHEMA' ELSE 'SEMANTIC' END,
+  error_code,
+  '${TOPIC_RAW_INFO}',
+  'raw_station_information_v1',
+  system_id,
+  station_id,
+  CAST(CURRENT_TIMESTAMP AS TIMESTAMP(3)),
+  '${PIPELINE_VERSION}'
+FROM validated_info
+WHERE error_code IS NOT NULL;
+
+INSERT INTO silver_stations
+SELECT system_id || ':' || station_id, system_id, city_id, country, timezone, station_id,
+       name, lat, lon, capacity, ingested_at
+FROM deduplicated_info;
 
 END;

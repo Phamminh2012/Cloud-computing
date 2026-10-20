@@ -93,7 +93,7 @@ services:
     env_file: config/local.env
     entrypoint: >
       sh -c "until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null 2>&1; do sleep 1; done;
-             for t in $$TOPIC_RAW_STATUS $$TOPIC_RAW_INFO $$TOPIC_SILVER $$TOPIC_FEATURES $$TOPIC_PREDICTIONS $$TOPIC_QUARANTINE; do
+             for t in $$TOPIC_RAW_STATUS $$TOPIC_RAW_INFO $$TOPIC_SILVER $$TOPIC_STATIONS_SILVER $$TOPIC_FEATURES $$TOPIC_PREDICTIONS $$TOPIC_QUARANTINE; do
                /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1;
              done"
 

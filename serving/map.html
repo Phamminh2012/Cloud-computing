@@ -25,7 +25,9 @@
   .row { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
   .pill { font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; color:#fff; white-space:nowrap; }
   .LOW{background:var(--low)} .MEDIUM{background:var(--medium)} .HIGH{background:var(--high)} .UNAVAILABLE,.UNKNOWN{background:var(--na)}
-  .best { outline:2px solid var(--accent); }
+  .pick { cursor:pointer; } .pick:hover { border-color:var(--accent); }
+  .chosen { outline:2px solid var(--accent); background:color-mix(in srgb, var(--accent) 8%, var(--card)); }
+  .tag { font-size:11px; font-weight:700; color:var(--accent); margin-left:6px; }
   .legend span { display:inline-block; margin-right:10px; font-size:12px; color:var(--muted); }
   .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle; }
   #status { color:var(--muted); font-size:12px; margin-top:12px; }
@@ -76,13 +78,14 @@ async function loadStations() {
     stations = await (await fetch("stations")).json();
     stationLayer.clearLayers();
     for (const s of stations) {
-      L.circleMarker([s.lat, s.lon], {radius:6, weight:1, color:"#fff", fillColor:COLORS[s.risk], fillOpacity:.9})
-        .bindPopup(popup(s)).addTo(stationLayer);
+      L.circleMarker([s.lat, s.lon], {radius:6, weight:1, color:"#fff", fillColor:COLORS[s.risk], fillOpacity:.9, bubblingMouseEvents:false})
+        .bindPopup(popup(s)).on("click", () => { if (dest) choose(s.station_id); }).addTo(stationLayer);
     }
     if (!fitted && stations.length) { map.fitBounds(stations.map(s => [s.lat, s.lon])); fitted = true; }
     const forecasted = stations.filter(s => s.full_probability != null).length;
     document.getElementById("status").textContent =
       `${stations.length} stations · ${forecasted} with a forecast · updated ${new Date().toLocaleTimeString()}`;
+    if (dest) render(false);  // refresh the suggestions with the new forecasts, keep the rider's pick
   } catch (e) { document.getElementById("status").textContent = "Could not load stations: " + e; }
 }
 
@@ -92,14 +95,27 @@ function distanceM(a, b) {
   return 2 * 6371000 * Math.asin(Math.sqrt(h));
 }
 
+async function getJson(url, ms) {
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), ms);
+  try { return await (await fetch(url, {signal: abort.signal})).json(); } finally { clearTimeout(timer); }
+}
+
 async function geocode(text) {
-  const b = L.latLngBounds(stations.map(s => [s.lat, s.lon])).pad(0.2);
-  // Photon (OSM data); bbox = west,south,east,north keeps results inside the bike system's area
-  const url = `https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(text)}` +
-              `&bbox=${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`;
-  const [hit] = (await (await fetch(url)).json()).features;
-  if (!hit) throw new Error(`"${text}" not found in this city`);
-  return [hit.geometry.coordinates[1], hit.geometry.coordinates[0]];
+  const middle = values => [...values].sort((x, y) => x - y)[Math.floor(values.length / 2)];
+  const lat = middle(stations.map(s => s.lat)), lon = middle(stations.map(s => s.lon)), q = encodeURIComponent(text);
+  const inCity = point => distanceM([lat, lon], point) < 25000;
+  const coords = f => [f.geometry.coordinates[1], f.geometry.coordinates[0]];
+  const services = [  // French national address API first (fast, no key), then Photon for places such as stations
+    async () => { const f = (await getJson(`https://api-adresse.data.gouv.fr/search/?q=${q}&limit=1&lat=${lat}&lon=${lon}`, 6000)).features[0];
+                  return f && f.properties.score > .4 ? coords(f) : null; },
+    async () => { const f = (await getJson(`https://photon.komoot.io/api/?limit=1&q=${q}&lat=${lat}&lon=${lon}`, 6000)).features[0];
+                  return f ? coords(f) : null; },
+  ];
+  let down = 0;
+  for (const search of services) {
+    try { const point = await search(); if (point && inCity(point)) return point; } catch { down++; }
+  }
+  throw new Error(down === services.length ? "Address search is unavailable right now: click the map instead." : `"${text}" not found in this city`);
 }
 
 async function bikeRoute(a, b) {
@@ -110,6 +126,8 @@ async function bikeRoute(a, b) {
 
 const COORDS = /^-?\d+\.\d+, -?\d+\.\d+$/;
 let dest = null, active = "from";  // active = which field a map click fills
+let chosenId = null;               // station the rider picked; null = follow the recommendation
+let renderToken = 0, routeCache = {};
 const field = kind => document.getElementById(kind);
 field("from").addEventListener("focus", () => active = "from");
 field("to").addEventListener("focus", () => active = "to");
@@ -118,37 +136,62 @@ async function setPoint(kind) {
   const text = field(kind).value.trim();
   if (!text) return;
   const point = COORDS.test(text) ? text.split(",").map(Number) : await geocode(text);
-  if (kind === "from") origin = point; else dest = point;
+  if (kind === "from") origin = point; else { dest = point; chosenId = null; }
   render();
 }
 
-async function render() {
-  const out = document.getElementById("trip-result");
+function choose(stationId) { chosenId = stationId; render(); }
+
+async function cachedRoute(a, b) {  // the map refreshes every minute: do not hit the routing server each time
+  const key = `${a}|${b}`;
+  routeCache[key] ??= await bikeRoute(a, b);
+  return routeCache[key];
+}
+
+async function render(fit = true) {
+  const out = document.getElementById("trip-result"), token = ++renderToken;
   tripLayer.clearLayers();
   if (origin) L.marker(origin).addTo(tripLayer).bindPopup("Start");
   if (dest) L.marker(dest).addTo(tripLayer).bindPopup("Destination");
-  const points = [origin, dest].filter(Boolean);
   if (!dest) { out.innerHTML = ""; if (origin) map.setView(origin, Math.max(map.getZoom(), 15)); return; }
-  let eta = "";
-  if (origin) {
-    const r = await bikeRoute(origin, dest);
-    if (r) {
-      L.geoJSON(r.geometry, {style:{color:"#2f6fde", weight:5, opacity:.8}}).addTo(tripLayer);
-      eta = `Bike ride ≈ <b>${Math.round(r.duration / 60)} min</b>, ${(r.distance / 1000).toFixed(1)} km.`;
-    } else eta = "No bike route found between these points.";
-  }
-  const nearest = stations.map(s => ({...s, d: distanceM(dest, [s.lat, s.lon])}))
-    .sort((a, b) => a.d - b.d).slice(0, 4);
+
+  const withDistance = s => ({...s, d: distanceM(dest, [s.lat, s.lon])});
+  const nearest = stations.map(withDistance).sort((a, b) => a.d - b.d).slice(0, 4);
   const usable = nearest.filter(s => s.full_probability != null && s.risk !== "UNAVAILABLE");
-  const best = usable.sort((a, b) => a.full_probability - b.full_probability)[0];
-  map.fitBounds(L.latLngBounds([...points, ...nearest.map(s => [s.lat, s.lon])]).pad(0.2));
-  out.innerHTML = (eta ? `<div class="card">${eta}</div>` : "") + nearest.map(s => `
-    <div class="card ${s === best ? "best" : ""}">
+  const best = [...usable].sort((a, b) => a.full_probability - b.full_probability)[0];
+  const picked = stations.find(s => s.station_id === chosenId);
+  if (picked && !nearest.some(s => s.station_id === chosenId)) nearest.push(withDistance(picked));  // picked from the map
+  const chosen = nearest.find(s => s.station_id === chosenId) ?? best ?? nearest[0];
+  if (!chosen) return;
+
+  // dashed line = the short walk from the dock to the actual destination
+  L.polyline([[chosen.lat, chosen.lon], dest], {color:"#5f6b76", weight:3, dashArray:"4 6"}).addTo(tripLayer);
+  L.circleMarker([chosen.lat, chosen.lon], {radius:11, weight:3, color:"#2f6fde", fillOpacity:0}).addTo(tripLayer);
+  if (fit) map.fitBounds(L.latLngBounds([...[origin, dest].filter(Boolean), [chosen.lat, chosen.lon]]).pad(0.25));
+
+  const cards = nearest.map((s, i) => `
+    <div class="card pick ${s === chosen ? "chosen" : ""}" data-id="${esc(s.station_id)}">
       <div class="row"><b>${esc(s.name)}</b><span class="pill ${s.risk}">${s.risk}</span></div>
       <div class="row"><span>${Math.round(s.d)} m from destination</span><span>Full in 20 min: <b>${pct(s.full_probability)}</b></span></div>
-      <div class="hint">Free docks now: ${s.current_docks_available ?? "–"} / ${s.capacity ?? "?"}${s === best ? " · lowest risk nearby" : ""}</div>
+      <div class="hint">Free docks now: ${s.current_docks_available ?? "–"} / ${s.capacity ?? "?"}
+        ${s === best ? '<span class="tag">LOWEST RISK</span>' : ""}${i === 0 ? '<span class="tag">CLOSEST</span>' : ""}${s === chosen ? '<span class="tag">SELECTED</span>' : ""}</div>
     </div>`).join("");
+  const show = ride => out.innerHTML = (ride ? `<div class="card">${ride}</div>` : "") + cards;
+  show(origin ? `Routing to <b>${esc(chosen.name)}</b>…` : "");
+  if (!origin) return;
+
+  const r = await cachedRoute(origin, [chosen.lat, chosen.lon]);
+  if (token !== renderToken) return;  // the rider picked something else while this route was loading
+  if (r) {
+    L.geoJSON(r.geometry, {style:{color:"#2f6fde", weight:5, opacity:.8}}).addTo(tripLayer);
+    show(`Bike ride to <b>${esc(chosen.name)}</b> ≈ <b>${Math.round(r.duration / 60)} min</b>, ${(r.distance / 1000).toFixed(1)} km.`);
+  } else show(`No bike route found to ${esc(chosen.name)}.`);
 }
+
+document.getElementById("trip-result").addEventListener("click", e => {
+  const card = e.target.closest("[data-id]");
+  if (card) choose(card.dataset.id);
+});
 
 const run = kind => setPoint(kind).catch(e =>
   document.getElementById("trip-result").innerHTML = `<div class="card">${esc(e.message)}</div>`);
@@ -159,7 +202,7 @@ document.getElementById("trip").addEventListener("submit", ev => { ev.preventDef
 map.on("click", e => {  // fill the active field, then move on to the destination
   const point = [e.latlng.lat, e.latlng.lng], kind = active;
   field(kind).value = `${point[0].toFixed(5)}, ${point[1].toFixed(5)}`;
-  if (kind === "from") { origin = point; active = "to"; field("to").focus(); } else dest = point;
+  if (kind === "from") { origin = point; active = "to"; field("to").focus(); } else { dest = point; chosenId = null; }
   render();
 });
 

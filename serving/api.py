@@ -61,6 +61,12 @@ def with_risk(item: dict) -> dict:
     return item
 
 
+def usable_location(info: dict) -> bool:
+    """The feed has placeholder stations at lat/lon 0,0 (no name): they cannot be drawn and break the map bounds."""
+    lat, lon = info.get("lat"), info.get("lon")
+    return lat is not None and lon is not None and (lat, lon) != (0, 0)
+
+
 def list_stations() -> list:
     table, latest, kw = online_table(), {}, {}
     while True:  # small table (one item per station): a scan is fine
@@ -71,6 +77,8 @@ def list_stations() -> list:
         kw["ExclusiveStartKey"] = page["LastEvaluatedKey"]
     stations = []
     for info in station_information():
+        if not usable_location(info):
+            continue
         state = latest.get(f"{info['system_id']}:{info['station_id']}", {})
         stations.append(with_risk({**info, **state}))
     return stations

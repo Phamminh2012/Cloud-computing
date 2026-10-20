@@ -92,7 +92,7 @@ CREATE TABLE station_info_src (
   system_id STRING, city_id STRING, country STRING, timezone STRING, station_id STRING,
   name STRING, lat DOUBLE, lon DOUBLE, capacity INT, ingested_at STRING
 ) WITH (
-  'connector' = 'kafka', 'topic' = '${TOPIC_RAW_INFO}', 'properties.bootstrap.servers' = '${KAFKA_BOOTSTRAP}',
+  'connector' = 'kafka', 'topic' = '${TOPIC_STATIONS_SILVER}', 'properties.bootstrap.servers' = '${KAFKA_BOOTSTRAP}',
   'properties.group.id' = 'job-c-stations', 'scan.startup.mode' = 'group-offsets', 'properties.auto.offset.reset' = 'earliest',
   'format' = 'json'
 );

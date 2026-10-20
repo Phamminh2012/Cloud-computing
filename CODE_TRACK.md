@@ -68,7 +68,8 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
    - `capacity_mismatch`: docks + vehicles > capacity. Real GBFS data is inconsistent, so this is flagged, never dropped.
    - `is_stale`: `last_reported` older than `STALE_AFTER_MINUTES`. The default is 3 days, because `last_reported` only moves when a station changes, so a quiet station is hours "old" overnight and still valid.
 5. **Dedup:** `ROW_NUMBER() OVER (PARTITION BY system_id, station_id, event_time_utc ORDER BY proc_time)` keeps the first copy. GBFS repeats the same `last_reported` on every poll, so Silver is **change-only**.
-6. **Outputs:**
+6. **Station information branch:** the same job also reads `gbfs.raw.station-information` (consumer group `job-a-stations`) and validates it the same way. Rejected: invalid JSON, missing IDs (`SCHEMA_*`), empty IDs, negative capacity and **invalid location** (`SEMANTIC_INVALID_LOCATION`: out of range, or exactly lat/lon 0,0, which is how the Lyon feed represents a nameless placeholder station). The bridge re-publishes the latest snapshot whenever it restarts, so rows are deduplicated on `(system_id, station_id, ingested_at)`. Valid rows go to `station.stations.silver` (JSON, keyed by `station_key`), rejected ones to quarantine with `source_topic = gbfs.raw.station-information`.
+7. **Outputs:**
    - Silver goes to `station.observations.silver` as Avro, keyed by `station_key`.
    - Failures go to `station.quarantine` as JSON with `original_event, error_type, error_code, source_topic, schema_version, ids, failed_at, pipeline_version`.
 
@@ -89,6 +90,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
   - `gold.station_features`
   - `gold.predictions`
 - Iceberg commits on each checkpoint (`ICEBERG_COMMIT_INTERVAL`: 1 min locally, 5 min on AWS to avoid many tiny files).
+- `silver.stations` is fed from `station.stations.silver` (validated), not from the raw information topic.
 - Kafka topics are the backbone; this job only persists them. Kafka sources use explicit columns, without the partition column.
 
 ## 5. Features: `features/station_features.py`
@@ -136,12 +138,12 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
   - `is_operational`: installed, renting, returning and not stale. Otherwise the probability is not meaningful and the API shows `UNAVAILABLE`.
 - **`api.py`:** one handler for Lambda Function URLs plus a local `http.server` wrapper.
   - `GET /` serves `map.html`.
-  - `GET /stations` merges the latest Bronze `station_information` (cached for 1 h) with a DynamoDB scan.
+  - `GET /stations` merges the latest Bronze `station_information` (cached for 1 h) with a DynamoDB scan. Stations without a usable location (the feed has a nameless placeholder at lat/lon 0,0) are dropped (`usable_location`), otherwise the map bounds covered the whole world.
   - `GET /predictions/{system_id}/{station_id}` returns one station.
   - Risk labels (`LOW` / `MEDIUM` / `HIGH` / `UNAVAILABLE` / `UNKNOWN`) are a **business rule** applied here with configurable thresholds, not part of the model.
 - **`map.html`:** Leaflet with OSM France tiles (no API key; tile.openstreetmap.org is blocked on some networks). Stations are colored by risk.
-  - "From" and "Destination" each have their own **Set** button. Type an address (geocoded with Photon, OSM data, limited to the system's area) or click the map: a click fills the field you last used, then moves on to Destination. The route is drawn once both are set.
-  - The bike route comes from OSRM (`routing.openstreetmap.de`). The page shows the 4 nearest stations to the destination and highlights the lowest-risk one.
+  - "From" and "Destination" each have their own **Set** button. Type an address (geocoded with the French national address API, falling back to Photon; results farther than 25 km from the stations are rejected) or click the map: a click fills the field you last used, then moves on to Destination. The route is drawn once both are set.
+  - The bike route comes from OSRM (`routing.openstreetmap.de`). The page lists the 4 stations nearest the destination, tagged CLOSEST and LOWEST RISK. The lowest-risk one is selected by default. **Click a card, or a station on the map, to select another one**: the route, the ETA and the highlight move to it (a dashed line is the short walk from that dock to the destination). The rider's pick is kept across the 60-second refresh and is reset when the destination changes. Routes are cached per start and station.
   - The horizon stays fixed at 20 minutes (MVP rule); the ride ETA is shown for context only.
 
 ## 8. Infrastructure
