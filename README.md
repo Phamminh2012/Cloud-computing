@@ -57,7 +57,7 @@ docker compose restart prediction-worker   # picks up models/production.json
 
 Station probabilities appear about 10 minutes after start, once the first 5-minute heartbeats pass the watermark.
 
-Tests (no Docker needed): `for t in collector.test_collector bridge.test_bridge features.test_station_features ml.test_labels ml.test_history ml.test_report; do venv/bin/python -m $t; done`
+Tests (no Docker needed): `for t in collector.test_collector bridge.test_bridge features.test_station_features ml.test_labels ml.test_history ml.test_report ml.test_idempotency; do venv/bin/python -m $t; done`
 
 Re-running `docker compose up` is safe: `kafka-init` skips existing topics and `flink-submit` skips jobs that are running or restarting.
 
@@ -77,7 +77,7 @@ venv/bin/python -m ml.train                                        # train, eval
 docker compose restart prediction-worker                           # the worker loads the model at startup
 ```
 
-`scripts/retrain_monthly.sh` runs all four steps. `latest` means the last completed calendar month, so a month still running is never imported. Set `HISTORY_START` to change where the history begins. After `pip install -r requirements-ml.txt` (it now includes matplotlib), every `ml.train` run appends its results to `model_output/`:
+`scripts/retrain_monthly.sh` runs all of it, and it is **safe to run as often as you like**: only one run at a time (a second one exits at once), months already in S3 are not downloaded again, the dataset is rebuilt only when its inputs changed (month files, feature version, horizon), training is skipped when the dataset snapshot already has a model, and the worker is restarted only if the production model changed. `RETRAIN_FORCE=1 scripts/retrain_monthly.sh` rebuilds and retrains anyway, which you need after editing feature or label code without bumping `FEATURE_VERSION`. `latest` means the last completed calendar month, so a month still running is never imported. Set `HISTORY_START` to change where the history begins. After `pip install -r requirements-ml.txt` (it now includes matplotlib), every `ml.train` run appends its results to `model_output/`:
 
 | File | Content |
 |---|---|
