@@ -110,6 +110,7 @@ collector/ ─► bridge/ ─► flink/jobs (A → B → C) ─► serving/worke
 - **`history.py`:** imports monthly Parquet files from the bike-sharing-history archive (Lyon/JCDecaux, ~12-minute snapshots) **unchanged into Bronze** under `bronze/external/...`, then `normalize()`s them to the Silver observation shape.
   - The station ID is the number prefix of the JCDecaux name (`"1024 - ROUVILLE"` → `1024`), which equals the live GBFS `station_id`. 458 of the 465 stations match.
   - `status == OPEN` fills in the operational flags.
+- **Idempotency:** `build_dataset` stores an `input_fingerprint` (hash of the history files' key, size and ETag, `FEATURE_VERSION`, horizon, window and label tolerance) as an Iceberg table property and skips the rebuild when it is unchanged. `train` skips when a model in S3 already has the table's snapshot id (plus horizon and feature version). `retrain_monthly.sh` holds a lock (`/tmp/gbfs-retrain.lock`, with stale-lock cleanup) and restarts the worker only if `models/production.json` changed. `RETRAIN_FORCE=1` overrides both skips.
 - **Monthly routine:** `scripts/retrain_monthly.sh` runs `history` → `build_dataset` → `train` over `HISTORY_START:latest`. `latest` is the last completed calendar month. `import_months` skips existing files and, on HTTP 404 (not published yet), skips with a message. `load_observations` only reads months present in Bronze.
 - **`labels.py`:**
   - `add_labels()`: the label is the dock count **as of t + horizon** (`merge_asof` backward per station) == 0.

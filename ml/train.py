@@ -81,6 +81,18 @@ def evaluate(y_true, proba, threshold, full_now) -> dict:
                              "positive_rate": float(np.mean(y_true[~full_now]))}}
 
 
+def already_trained(s3, snapshot_id: int):
+    """Version of a model already trained on this dataset snapshot, horizon and feature version, else None."""
+    keys = [o["Key"] for o in s3.list_objects_v2(Bucket=MODEL_BUCKET, Prefix="models/").get("Contents", [])
+            if o["Key"].endswith("/metadata.json")]
+    for key in sorted(keys, reverse=True)[:30]:  # version names sort by time
+        meta = json.loads(s3.get_object(Bucket=MODEL_BUCKET, Key=key)["Body"].read())
+        if (meta.get("training_dataset_snapshot_id") == snapshot_id and meta.get("feature_version") == FEATURE_VERSION
+                and meta.get("forecast_horizon_minutes") == FORECAST_HORIZON_MINUTES):
+            return meta["model_version"]
+    return None
+
+
 def git_commit() -> str:
     try:
         return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL).decode().strip()
@@ -91,6 +103,10 @@ def git_commit() -> str:
 def main() -> None:
     table = catalog().load_table(TRAINING_TABLE)
     snapshot_id = table.current_snapshot().snapshot_id
+    done = already_trained(s3_client(), snapshot_id)
+    if done and os.environ.get("RETRAIN_FORCE") != "1":
+        print(f"snapshot {snapshot_id} already has a model ({done}): skipped. RETRAIN_FORCE=1 trains anyway.")
+        return
     df = table.scan(snapshot_id=snapshot_id).to_pandas()
     df["event_time_utc"] = pd.to_datetime(df["event_time_utc"], utc=True)
     df = df[df["forecast_horizon_minutes"] == FORECAST_HORIZON_MINUTES].sort_values("event_time_utc")

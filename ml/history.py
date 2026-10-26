@@ -50,6 +50,13 @@ def existing_keys(s3) -> set:
         Bucket=BRONZE_BUCKET, Prefix=f"bronze/external/bike-sharing-history/{HISTORY_CITY}/").get("Contents", [])}
 
 
+def month_files(months: list, s3) -> list:
+    """(key, size, etag) of the history files present in Bronze: changes if a month is added or replaced."""
+    wanted = {bronze_key(y, m) for y, m in months}
+    listing = s3.list_objects_v2(Bucket=BRONZE_BUCKET, Prefix=f"bronze/external/bike-sharing-history/{HISTORY_CITY}/")
+    return sorted((o["Key"], o["Size"], o["ETag"]) for o in listing.get("Contents", []) if o["Key"] in wanted)
+
+
 def import_months(months: list, s3) -> None:
     existing = existing_keys(s3)
     for year, month in months:
