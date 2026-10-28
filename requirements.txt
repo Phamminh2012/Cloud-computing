@@ -1,5 +1,5 @@
-# Runtime services (collector, bridge, worker, api)
+# DockSure Runtime & PoC Dependencies (Zero Kafka, Zero Java)
 boto3
-confluent-kafka[avro,schemaregistry]
 xgboost
 numpy
+requests
