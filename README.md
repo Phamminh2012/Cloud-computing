@@ -89,6 +89,12 @@ docker compose restart prediction-worker                           # the worker 
 
 Logistic Regression has no per-round loss, so the loss curve covers XGBoost only. Compare runs in `history.png` before trusting a new model: the test period moves later with each month of data, so scores are not strictly like for like.
 
+**One command:** `python -m ml.cli retrain` (history import → dataset → train/promote); add `--force` to rebuild everything, `--start/--end YYYY-MM` for a range, `--skip-history`, or `--source silver` for your own collected data. `python -m ml.cli train` runs only the training step, `python -m ml.cli config` prints the effective config. `scripts/retrain_monthly.sh` now calls this.
+
+**Config:** `config/model.json` holds the XGBoost parameters (`num_boost_round`, `early_stopping_rounds`, seed), the chronological split, the Logistic Regression baseline, and the promotion rule (`min_pr_auc`, `must_beat`). The last eval metric (logloss) drives early stopping on purpose: stopping on aucpr alone halted after ~6 trees with under-confident probabilities. The config used is stored in each run's `metadata.json`.
+
+**Metrics log:** every run appends to `model_output/train.log` (human-readable) and `model_output/metrics.jsonl` (one JSON line per model per run: PR-AUC, ROC-AUC, precision, recall, F1, Brier, threshold, confusion matrix, not-full-now subset).
+
 Retrain on your own collected data later: `python -m ml.build_dataset --source silver && python -m ml.train`.
 
 ## Deploy to AWS (cheapest setup)

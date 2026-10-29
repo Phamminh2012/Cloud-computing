@@ -2,13 +2,16 @@
 
 Chronological split (never shuffled): oldest rows train | next VAL_FRACTION validation | newest TEST_FRACTION test.
 Split by row count, not calendar days, so collection gaps in the history archive cannot empty a split.
-Candidates: persistence baseline (full now -> full later), Logistic Regression, XGBoost.
-XGBoost is promoted to models/production.json only if it beats Logistic Regression on validation PR-AUC
-and meets MIN_PR_AUC. Every run writes its model + metadata, promoted or not.
+XGBoost is the served model; persistence ("full now -> full later") and Logistic Regression are baselines only.
+Hyperparameters, split, baselines and the promotion rule live in config/model.json (see ml/config.py).
+XGBoost is promoted to models/production.json only if it beats promotion.must_beat on validation PR-AUC
+and meets promotion.min_pr_auc. Every run writes its model + metadata, promoted or not, and logs its metrics
+to model_output/train.log and model_output/metrics.jsonl.
 
-Run: python -m ml.train
+Run: python -m ml.train   (or python -m ml.cli retrain for the whole pipeline)
 """
 import json
+import logging
 import os
 import subprocess
 from datetime import datetime, timezone
@@ -25,19 +28,15 @@ from sklearn.preprocessing import StandardScaler
 
 from collector.collector import BRONZE_BUCKET, s3_client
 from features.station_features import FEATURE_VERSION, MODEL_FEATURES
+from ml.config import load_config
 from ml.lakehouse import catalog
-from ml.report import save_run
+from ml.report import append_metrics, save_run
 
 TRAINING_TABLE = os.environ.get("TRAINING_TABLE", "gold.training_dataset")
 FORECAST_HORIZON_MINUTES = int(os.environ.get("FORECAST_HORIZON_MINUTES", "20"))
-VAL_FRACTION = float(os.environ.get("VAL_FRACTION", "0.1"))
-TEST_FRACTION = float(os.environ.get("TEST_FRACTION", "0.1"))
-MIN_PR_AUC = float(os.environ.get("MIN_PR_AUC", "0.3"))
 MODEL_BUCKET = os.environ.get("MODEL_BUCKET", BRONZE_BUCKET)
-# Early stopping uses the last eval metric: logloss (a proper scoring rule) keeps probabilities calibrated.
-# Stopping on aucpr alone halted after ~6 trees: good ranking, badly under-confident probabilities.
-XGB_PARAMS = {"objective": "binary:logistic", "eval_metric": ["aucpr", "logloss"], "max_depth": 6, "eta": 0.1,
-              "subsample": 0.8, "colsample_bytree": 0.8, "min_child_weight": 5, "tree_method": "hist"}
+CONFIG = load_config()
+log = logging.getLogger("train")
 
 
 def matrix(df: pd.DataFrame) -> np.ndarray:
@@ -47,8 +46,9 @@ def matrix(df: pd.DataFrame) -> np.ndarray:
 def chronological_split(df: pd.DataFrame):
     """df sorted by event_time_utc. Boundaries are timestamps, so no instant is shared between splits."""
     times = df["event_time_utc"]
-    val_start = times.iloc[int(len(df) * (1 - VAL_FRACTION - TEST_FRACTION))]
-    test_start = times.iloc[int(len(df) * (1 - TEST_FRACTION))]
+    val_fraction, test_fraction = CONFIG["split"]["val_fraction"], CONFIG["split"]["test_fraction"]
+    val_start = times.iloc[int(len(df) * (1 - val_fraction - test_fraction))]
+    test_start = times.iloc[int(len(df) * (1 - test_fraction))]
     return df[times < val_start], df[(times >= val_start) & (times < test_start)], df[times >= test_start]
 
 
@@ -100,18 +100,18 @@ def git_commit() -> str:
         return "unknown"
 
 
-def main() -> None:
+def main(force: bool = False) -> None:
     table = catalog().load_table(TRAINING_TABLE)
     snapshot_id = table.current_snapshot().snapshot_id
     done = already_trained(s3_client(), snapshot_id)
-    if done and os.environ.get("RETRAIN_FORCE") != "1":
-        print(f"snapshot {snapshot_id} already has a model ({done}): skipped. RETRAIN_FORCE=1 trains anyway.")
+    if done and not force and os.environ.get("RETRAIN_FORCE") != "1":
+        log.info("snapshot %s already has a model (%s): skipped. --force or RETRAIN_FORCE=1 trains anyway.", snapshot_id, done)
         return
     df = table.scan(snapshot_id=snapshot_id).to_pandas()
     df["event_time_utc"] = pd.to_datetime(df["event_time_utc"], utc=True)
     df = df[df["forecast_horizon_minutes"] == FORECAST_HORIZON_MINUTES].sort_values("event_time_utc")
     train, val, test = chronological_split(df)
-    print(f"train {len(train):,} | val {len(val):,} | test {len(test):,}  (snapshot {snapshot_id})")
+    log.info("train %s | val %s | test %s  (snapshot %s)", f"{len(train):,}", f"{len(val):,}", f"{len(test):,}", snapshot_id)
     y_train, y_val, y_test = (d["label_full"].to_numpy(bool) for d in (train, val, test))
     full_now = (test["num_docks_available"] == 0).to_numpy()
 
@@ -121,7 +121,7 @@ def main() -> None:
     results["persistence"] = evaluate(y_test, test_probabilities["persistence"], 0.5, full_now)
 
     logreg = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),
-                           LogisticRegression(max_iter=2000, class_weight="balanced"))
+                           LogisticRegression(**CONFIG["baselines"]["logistic_regression"]))
     logreg.fit(matrix(train), y_train)  # imputer/scaler are fit on training data only
     lr_val = logreg.predict_proba(matrix(val))[:, 1]
     test_probabilities["logistic_regression"] = logreg.predict_proba(matrix(test))[:, 1]
@@ -132,12 +132,14 @@ def main() -> None:
     dtrain = xgb.DMatrix(matrix(train), label=y_train, feature_names=MODEL_FEATURES)
     dval = xgb.DMatrix(matrix(val), label=y_val, feature_names=MODEL_FEATURES)
     # Early stopping watches the LAST eval set (val). A train sample is evaluated too, only for the loss curve.
-    train_sample = train.sample(n=min(len(train), 200_000), random_state=0)
+    xgb_config = CONFIG["xgboost"]
+    train_sample = train.sample(n=min(len(train), xgb_config["train_curve_sample"]), random_state=xgb_config["seed"])
     dtrain_sample = xgb.DMatrix(matrix(train_sample), label=train_sample["label_full"].to_numpy(bool),
                                 feature_names=MODEL_FEATURES)
     evals_result = {}
-    booster = xgb.train(XGB_PARAMS, dtrain, num_boost_round=1000, evals=[(dtrain_sample, "train"), (dval, "val")],
-                        evals_result=evals_result, early_stopping_rounds=50, verbose_eval=False)
+    booster = xgb.train({**xgb_config["params"], "seed": xgb_config["seed"]}, dtrain,
+                        num_boost_round=xgb_config["num_boost_round"], evals=[(dtrain_sample, "train"), (dval, "val")],
+                        evals_result=evals_result, early_stopping_rounds=xgb_config["early_stopping_rounds"], verbose_eval=False)
     xgb_val = booster.predict(dval, iteration_range=(0, booster.best_iteration + 1))
     xgb_test = booster.predict(xgb.DMatrix(matrix(test), feature_names=MODEL_FEATURES),
                                iteration_range=(0, booster.best_iteration + 1))
@@ -146,18 +148,20 @@ def main() -> None:
     results["xgboost"]["val_pr_auc"] = average_precision_score(y_val, xgb_val)
 
     for name, m in results.items():
-        print(f"{name:20s} PR-AUC {m['pr_auc']:.3f}  ROC-AUC {m['roc_auc']:.3f}  precision {m['precision']:.3f}  "
+        log.info(f"{name:20s} PR-AUC {m['pr_auc']:.3f}  ROC-AUC {m['roc_auc']:.3f}  precision {m['precision']:.3f}  "
               f"recall {m['recall']:.3f}  F1 {m['f1']:.3f}  brier {m['brier']:.4f}  @thr {m['threshold']:.2f}  | "
               f"not-full-now PR-AUC {m['not_full_now']['pr_auc']:.3f} recall {m['not_full_now']['recall']:.3f}")
 
     created_at = datetime.now(timezone.utc)
     model_version = f"xgb-{created_at:%Y%m%d%H%M%S}"
     booster = booster[: booster.best_iteration + 1]  # serve exactly the early-stopped model
-    promoted = (results["xgboost"]["val_pr_auc"] >= results["logistic_regression"]["val_pr_auc"]
-                and results["xgboost"]["val_pr_auc"] >= MIN_PR_AUC)
+    rule = CONFIG["promotion"]
+    beats = rule.get("must_beat")
+    promoted = (results["xgboost"]["val_pr_auc"] >= rule["min_pr_auc"]
+                and (not beats or results["xgboost"]["val_pr_auc"] >= results[beats]["val_pr_auc"]))
     metadata = {
-        "model_version": model_version, "algorithm": "xgboost", "hyperparameters": {**XGB_PARAMS,
-                                                                                     "num_boost_round": booster.num_boosted_rounds()},
+        "model_version": model_version, "algorithm": "xgboost", "hyperparameters": {**xgb_config["params"], "num_boost_round": booster.num_boosted_rounds()},
+        "config": CONFIG,
         "training_table": TRAINING_TABLE, "training_dataset_snapshot_id": snapshot_id,
         "training_start": str(train.event_time_utc.min()), "training_end": str(train.event_time_utc.max()),
         "validation_end": str(val.event_time_utc.max()), "test_end": str(test.event_time_utc.max()),
@@ -178,8 +182,17 @@ def main() -> None:
         s3.put_object(Bucket=MODEL_BUCKET, Key="models/production.json", Body=json.dumps(pointer).encode())
     report = save_run(metadata, {"n_train": len(train), "n_val": len(val), "n_test": len(test)}, evals_result,
                       y_test, test_probabilities)
-    print(f"{model_version} saved to s3://{MODEL_BUCKET}/models/{model_version}/  promoted={promoted}\nreport: {report}/ (and model_output/runs.csv, history.png)")
+    append_metrics(metadata)
+    log.info("%s saved to s3://%s/models/%s/  promoted=%s | report: %s/ (and model_output/runs.csv, metrics.jsonl, history.png)",
+             model_version, MODEL_BUCKET, model_version, promoted, report)
 
 
 if __name__ == "__main__":
-    main()
+    from argparse import ArgumentParser
+
+    from ml.report import setup_logging
+
+    parser = ArgumentParser()
+    parser.add_argument("--force", action="store_true", help="train even if this snapshot already has a model")
+    setup_logging()
+    main(force=parser.parse_args().force)
