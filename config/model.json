@@ -1,0 +1,30 @@
+{
+  "algorithm": "xgboost",
+  "split": {
+    "val_fraction": 0.1,
+    "test_fraction": 0.1
+  },
+  "xgboost": {
+    "params": {
+      "objective": "binary:logistic",
+      "eval_metric": ["aucpr", "logloss"],
+      "max_depth": 6,
+      "eta": 0.1,
+      "subsample": 0.8,
+      "colsample_bytree": 0.8,
+      "min_child_weight": 5,
+      "tree_method": "hist"
+    },
+    "num_boost_round": 1000,
+    "early_stopping_rounds": 50,
+    "train_curve_sample": 200000,
+    "seed": 0
+  },
+  "baselines": {
+    "logistic_regression": {"max_iter": 2000, "class_weight": "balanced"}
+  },
+  "promotion": {
+    "min_pr_auc": 0.3,
+    "must_beat": "logistic_regression"
+  }
+}
