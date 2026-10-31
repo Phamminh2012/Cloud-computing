@@ -1,50 +1,43 @@
-## Collector.py
+## Collector (collector/collector.py)
+- Fetches the GBFS feeds. The envelope puts the whole response in `payload`, gzips it and writes it to S3 (Bronze).
+- Runs as a Lambda every minute (station_status) and every hour (station_information).
 
-Feed gbfs.api. Envelope will put the whole data in payload, compress and put to s3 bucket.
-
-## Bridge.py
-- The message is keyed by system_id:station_id (for partition)
-- Read bronze files from s3 in time order
-
-- bridge asks s3 to return files after one specific bookmark to push to kafka.
-- Bridge chooses the topic that matches and sends
-- Producer buffer (max 100,000 message compared to 466 station), maximum size for 1 message = 1mb
-- Kafka will keep the message in 7 days.
+## Processor (processor/processor.py)
+- Replaces Kafka, Flink and the prediction worker. S3 `ObjectCreated` on a new Bronze file wakes the Lambda.
+- It reads every Bronze snapshot after its saved position (`state/processor/<system>.json.gz`), so a lost event only delays an update.
+- Reserved concurrency 1: snapshots are processed in order and the state file has no write race.
+- Per snapshot:
+    - `normalize_status`: rename fields only (processor/normalize.py).
+    - `validate`: SCHEMA_* / SEMANTIC_* rules, first failure wins. Rejected rows go to `quarantine/` in S3.
+    - `features.update`: same function as training, so no training-serving skew.
+    - XGBoost scores all stations in one batch.
+    - DynamoDB write only when docks, probability (>= 0.02) or operational status changed.
+- Errors: 2 retries, then an SQS dead-letter queue and a CloudWatch alarm.
+- Replay: delete the state object, the processor warms up from the last hour of Bronze.
 
 ## Scripts
-- The command is used to gather required resources for aws deployment.
+- `package.sh`: builds `lambda.zip` (collector, API) and `processor.zip` (xgboost-cpu, numpy, arm64; ~214 MB of the 250 MB limit).
+- `retrain_monthly.sh`: runs `ml.cli retrain`, the processor reloads the model itself.
 
 ## Features
-- Feature engineering for ML
-- Compute docks availability 15m-30m before.
-- docks 15 mins ago with 12 bikes and now with 0 bikes have higher risks.
+- Feature engineering for ML (18 features).
+- Docks 15 and 30 minutes ago, and the change since. 15 mins ago 12 free docks and now 0 is a higher risk.
+- Step function: the value at time x is the last observation at or before x.
 
-## Flink (stream engine)
-
-- submit.sh: run job_a ->job_c in the same folder
-- job_a: validate and clean the raw event, receive data from kafka
-- job_b: compute the feature
-    - Load the pre-defined Avro schema
-    - Convert Avro type to Flink type
-    - Create table over Kafka topic
-    - Partition by station id, create St## ML
-- history.py:
-    - Import bike-share history of Lyon from 09/2025-09/2056
-- build_dataset.py:
-    - Get the sorted history for each station.
-    - 18 features 
-- For an observation in time t => find target time t + 20, label (docks at target_time) == 0 
-=> cant be stale data
+## ML
+- history.py: import the Lyon bike-share history (2025-09 onward) into Bronze.
+- build_dataset.py: replay each station's history through `update()`, add labels.
+- Label: docks at t + 20 min == 0. Invalid if the system was not observed near t + 20 (stale data) or the station was not operational.
 
 ## Training
-- Split by row (80 train, 10 valid, 10 test, never shuffled)
-- Use three models:
-    - Persistence: if full now -> full
-    - Logistic regression: balance class weight, scaler
-    - XGBoost: Depth 6, learning rate 0.1, early stopping, LogLoss validation.
-- Threshold: Best F1 on validationFeature() object for key station
-- job_c: save the topic to iceberg table
+- Split by row (80 train, 10 valid, 10 test), never shuffled.
+- Three models:
+    - Persistence: full now -> full later.
+    - Logistic regression: balanced class weight, scaler.
+    - XGBoost: depth 6, learning rate 0.1, early stopping on validation logloss.
+- Threshold: best F1 on validation. Config lives in `config/model.json`.
 
-## Infra
-- For later AWS deployment
-
+## Infra (infra/base)
+- One Terraform stack, all serverless: S3, Lambdas (collector, processor, API), EventBridge, DynamoDB, SQS DLQ, alarms, budget.
+- About $1-2 a month. `-var collect_enabled=false` pauses collection between demos.
+- No EC2, Kafka, Flink, NAT or API Gateway.
