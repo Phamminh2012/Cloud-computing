@@ -5,7 +5,7 @@
 #   - history: months already in S3 are not downloaded again
 #   - build_dataset: skipped when the inputs (month files, feature version, horizon) are unchanged
 #   - train: skipped when the dataset snapshot already has a model
-#   - the worker restarts only when the production model changed
+#   - the processor reloads the model itself, nothing to restart
 # RETRAIN_FORCE=1 scripts/retrain_monthly.sh  rebuilds and retrains anyway (for example after editing feature or label code).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,14 +25,11 @@ from collector.collector import BRONZE_BUCKET, s3_client
 try: print(json.loads(s3_client().get_object(Bucket=BRONZE_BUCKET, Key='models/production.json')['Body'].read())['model_version'])
 except Exception: print('none')"; }
 
-range="${HISTORY_START:-2025-09}:latest"
 before=$(production)
-venv/bin/python -m ml.history --months "$range"
-venv/bin/python -m ml.build_dataset --source history --months "$range"
-venv/bin/python -m ml.train
+venv/bin/python -m ml.cli retrain --start "${HISTORY_START:-2025-09}"
 if [ "$(production)" != "$before" ]; then
   echo "production model changed: $before -> $(production)"
-  docker compose restart prediction-worker
+  echo "the processor reloads models/production.json within 5 minutes"
 else
-  echo "production model unchanged ($before): worker not restarted"
+  echo "production model unchanged ($before)"
 fi

@@ -7,12 +7,11 @@ GET /predictions/{system_id}/{station_id}   latest prediction for one station
 import json
 import os
 import time
-from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from bridge.bridge import feed_prefix, list_keys, normalize_information, read_envelope
+from processor.normalize import latest_station_information
 from collector.collector import SYSTEM_ID, s3_client
 
 ONLINE_TABLE = os.environ.get("ONLINE_TABLE", "station_latest")
@@ -42,10 +41,7 @@ def plain(item: dict) -> dict:
 def station_information() -> list:
     """Latest station_information snapshot from Bronze (reference data for the map), cached per container."""
     if _cache["stations"] is None or time.time() - _cache["loaded_at"] > STATION_INFO_CACHE_SECONDS:
-        s3 = s3_client()
-        since = datetime.now(timezone.utc) - timedelta(days=2)
-        keys = list_keys(s3, "station_information", f"{feed_prefix('station_information')}dt={since:%Y-%m-%d}")
-        _cache["stations"] = normalize_information(read_envelope(s3, keys[-1])) if keys else []
+        _cache["stations"] = latest_station_information(s3_client())
         _cache["loaded_at"] = time.time()
     return _cache["stations"]
 

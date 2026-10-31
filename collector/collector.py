@@ -3,7 +3,7 @@
 AWS:   Lambda handler `collector.handler`, triggered by EventBridge with {"feeds": [...]}.
 Local: python -m collector.collector   (loops forever; set S3_ENDPOINT_URL for the local S3 store)
 
-Publishing to Kafka is done by the bronze-bridge, not here, so Bronze is always the replay source.
+Processing is done by processor.processor (S3-triggered), so Bronze is always the replay source.
 """
 import gzip
 import json
@@ -59,7 +59,7 @@ def last_updated_epoch(payload: dict) -> int:
 
 
 def validate(feed: str, payload: dict) -> None:
-    """Basic response check only; real validation happens in Flink."""
+    """Basic response check only; real validation happens in the processor."""
     try:
         last_updated_epoch(payload)
     except (KeyError, TypeError, ValueError):

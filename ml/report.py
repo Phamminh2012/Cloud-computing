@@ -2,11 +2,14 @@
 
 model_output/
   runs.csv                 one row per training run (appended, never rewritten)
+  metrics.jsonl            one JSON line per model per run: scores, threshold, confusion matrix (appended)
+  train.log                human-readable log of every pipeline/training run (appended)
   history.png              PR-AUC / ROC-AUC of every run, in order
   <model_version>/         training_curve.png (loss), pr_curve.png, roc_curve.png, calibration.png, metadata.json
 """
 import csv
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -44,6 +47,24 @@ def append_run(row: dict) -> None:
         if new_file:
             writer.writeheader()
         writer.writerow(row)
+
+
+def setup_logging() -> None:
+    """Console + model_output/train.log; call once from an entry point."""
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        handlers=[logging.StreamHandler(), logging.FileHandler(OUTPUT_DIR / "train.log")])
+
+
+def append_metrics(metadata: dict) -> None:
+    """Machine-readable metric log: calibration bins are left in metadata.json to keep lines short."""
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    with open(OUTPUT_DIR / "metrics.jsonl", "a") as f:
+        for model, m in metadata["evaluation_metrics"].items():
+            f.write(json.dumps({"model_version": metadata["model_version"], "created_at": metadata["created_at"],
+                                "snapshot_id": metadata["training_dataset_snapshot_id"], "model": model,
+                                "promoted": metadata["promoted"] if model == "xgboost" else False,
+                                **{k: v for k, v in m.items() if k != "calibration"}}, default=float) + "\n")
 
 
 def save(fig, path: Path) -> None:
