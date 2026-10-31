@@ -1,5 +1,5 @@
-# Always-on, near-free AWS resources: Bronze collection, lakehouse bucket + Glue catalog, online store, API.
-# Apply once and leave it running (collector history accumulates). Cost: ~$1-3/month.
+# Always-on, near-free AWS resources: Bronze collection, S3-triggered processor (validate + features + XGBoost),
+# Glue catalog (offline training), online store, API. Cost: ~$1-2/month. No Kafka, Flink or EC2.
 terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 5.0" }
@@ -18,6 +18,10 @@ variable "project" {
 }
 variable "alert_email" {
   description = "Receives collector-failure alarms and the budget alert"
+}
+variable "collect_enabled" {
+  description = "false pauses the 1-minute collection schedule (no Lambda runs, ~$0) between demos"
+  default     = true
 }
 variable "monthly_budget_usd" {
   default = 10
@@ -70,6 +74,12 @@ resource "aws_s3_bucket_lifecycle_configuration" "lakehouse" {
       days          = 30
       storage_class = "STANDARD_IA"
     }
+  }
+  rule {
+    id     = "expire-quarantine"
+    status = "Enabled"
+    filter { prefix = "quarantine/" }
+    expiration { days = 30 }
   }
 }
 
@@ -159,6 +169,7 @@ resource "aws_scheduler_schedule" "collect" {
     station_information = "rate(1 hour)"
   }
   name                = "${var.project}-${replace(each.key, "_", "-")}"
+  state               = var.collect_enabled ? "ENABLED" : "DISABLED"
   schedule_expression = each.value
   flexible_time_window { mode = "OFF" }
   target {
@@ -167,6 +178,80 @@ resource "aws_scheduler_schedule" "collect" {
     input    = jsonencode({ feeds = [each.key] })
     retry_policy { maximum_retry_attempts = 0 } # next poll is a minute away
   }
+}
+
+# ---------- processor: Bronze snapshot -> validate -> features -> XGBoost -> DynamoDB (replaces Kafka + Flink) ----------
+resource "aws_iam_role" "processor" {
+  name               = "${var.project}-processor"
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+}
+
+resource "aws_sqs_queue" "processor_dlq" {
+  name                      = "${var.project}-processor-dlq"
+  message_retention_seconds = 345600
+}
+
+resource "aws_iam_role_policy" "processor" {
+  role = aws_iam_role.processor.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Action = ["s3:GetObject"], Resource = [
+      "${aws_s3_bucket.lakehouse.arn}/bronze/gbfs/*", "${aws_s3_bucket.lakehouse.arn}/models/*", "${aws_s3_bucket.lakehouse.arn}/state/*"] },
+    { Effect = "Allow", Action = ["s3:PutObject"], Resource = [
+      "${aws_s3_bucket.lakehouse.arn}/state/*", "${aws_s3_bucket.lakehouse.arn}/quarantine/*"] },
+    { Effect = "Allow", Action = ["s3:ListBucket"], Resource = aws_s3_bucket.lakehouse.arn,
+      Condition = { StringLike = { "s3:prefix" = "bronze/gbfs/*" } } },
+    { Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:BatchWriteItem"], Resource = aws_dynamodb_table.station_latest.arn },
+    { Effect = "Allow", Action = ["sqs:SendMessage"], Resource = aws_sqs_queue.processor_dlq.arn },
+    { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.processor.arn}:*" },
+  ] })
+}
+
+resource "aws_cloudwatch_log_group" "processor" {
+  name              = "/aws/lambda/${var.project}-processor"
+  retention_in_days = 7
+}
+
+resource "aws_lambda_function" "processor" {
+  function_name                  = "${var.project}-processor"
+  role                           = aws_iam_role.processor.arn
+  filename                       = "${path.module}/../../dist/processor.zip" # scripts/package.sh (includes xgboost-cpu, numpy)
+  source_code_hash               = filebase64sha256("${path.module}/../../dist/processor.zip")
+  handler                        = "processor.processor.handler"
+  runtime                        = "python3.12"
+  architectures                  = ["arm64"]
+  memory_size                    = 512
+  timeout                        = 120
+  reserved_concurrent_executions = 1 # snapshots must be handled in order: the per-station history is one state object
+  environment { variables = local.lambda_env }
+  depends_on = [aws_cloudwatch_log_group.processor]
+}
+
+resource "aws_lambda_function_event_invoke_config" "processor" {
+  function_name          = aws_lambda_function.processor.function_name
+  maximum_retry_attempts = 2
+  destination_config {
+    on_failure { destination = aws_sqs_queue.processor_dlq.arn }
+  }
+}
+
+resource "aws_lambda_permission" "s3_invokes_processor" {
+  statement_id   = "AllowS3Invoke"
+  action         = "lambda:InvokeFunction"
+  function_name  = aws_lambda_function.processor.function_name
+  principal      = "s3.amazonaws.com"
+  source_arn     = aws_s3_bucket.lakehouse.arn
+  source_account = data.aws_caller_identity.current.account_id
+}
+
+resource "aws_s3_bucket_notification" "bronze_status" {
+  bucket = aws_s3_bucket.lakehouse.id
+  lambda_function {
+    lambda_function_arn = aws_lambda_function.processor.arn
+    events              = ["s3:ObjectCreated:*"]
+    filter_prefix       = "bronze/gbfs/station_status/"
+    filter_suffix       = ".json.gz"
+  }
+  depends_on = [aws_lambda_permission.s3_invokes_processor]
 }
 
 resource "aws_iam_role" "api" {
@@ -225,6 +310,20 @@ resource "aws_cloudwatch_metric_alarm" "collector_errors" {
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = aws_lambda_function.collector.function_name }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 3
+  threshold           = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "processor_errors" {
+  alarm_name          = "${var.project}-processor-errors"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  dimensions          = { FunctionName = aws_lambda_function.processor.function_name }
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 3
