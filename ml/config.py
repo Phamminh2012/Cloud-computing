@@ -1,6 +1,6 @@
 """Training configuration: config/model.json is the single source of truth (MODEL_CONFIG overrides the path).
 
-Forecast horizon and feature version are shared with the worker and Flink jobs, so they stay in the environment
+Forecast horizon and feature version are shared with the processor Lambda, so they stay in the environment
 and in features/station_features.py.
 """
 import json
