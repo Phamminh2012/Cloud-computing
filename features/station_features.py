@@ -1,4 +1,4 @@
-"""Station feature logic shared by the Flink feature job (online) and dataset building (offline).
+"""Station feature logic shared by the processor Lambda (online) and dataset building (offline).
 
 One function, one source of truth: avoids training-serving skew.
 Features only use observations at or before t (no leakage).
