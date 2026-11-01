@@ -122,8 +122,15 @@ def refresh_gbfs():
         for s in raw_info.get("data", {}).get("stations", []):
             sid = str(s["station_id"])
             lat, lon = s.get("lat"), s.get("lon")
-            if lat and lon and (lat, lon) != (0, 0):  # ignore invalid coordinate placeholders
-                _state["stations_info"][sid] = {
+            if not lat or not lon or (lat, lon) == (0, 0):
+                continue
+            flat, flon = float(lat), float(lon)
+            # Filter outlier test stations (e.g. PLATINE PLAISIR BEE in Yvelines/Paris region ~400km away)
+            name_norm = normalize_station_name(s.get("name"))
+            if sid == "202" or "PLATINE PLAISIR" in name_norm.upper() or not (45.4 <= flat <= 46.2 and 4.4 <= flon <= 5.2):
+                continue
+
+            _state["stations_info"][sid] = {
                     "station_id": sid,
                     "system_id": SYSTEM_ID,
                     "name": normalize_station_name(s.get("name")),
