@@ -149,6 +149,8 @@ def refresh_gbfs():
             capacity = info["capacity"]
             docks = int(s.get("num_docks_available", 0))
             bikes = int(s.get("num_vehicles_available", s.get("num_bikes_available", 0)))
+            dis_docks = int(s.get("num_docks_disabled", 0))
+            dis_bikes = int(s.get("num_bikes_disabled", 0))
             is_renting = bool(s.get("is_renting", True))
             is_returning = bool(s.get("is_returning", True))
             is_installed = bool(s.get("is_installed", True))
@@ -169,6 +171,8 @@ def refresh_gbfs():
                 "current_docks_available": docks,
                 "num_vehicles_available": bikes,
                 "current_vehicles_available": bikes,
+                "num_docks_disabled": dis_docks,
+                "num_bikes_disabled": dis_bikes,
                 "is_operational": is_operational,
                 "full_probability": full_prob,
                 "risk": risk,
