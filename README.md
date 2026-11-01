@@ -1,122 +1,162 @@
-# GBFS Dock Forecast
+# DockSure 🚲
 
-Streaming lakehouse for bike-share stations: it collects live GBFS data (default: **Vélo'v, Lyon**), archives it to S3 (Bronze), scores every station with an S3-triggered Lambda, and serves a map that answers:
+> **A Real-Time Serverless MLOps Pipeline for Urban Bike-Share Dock Forecasting**  
+> *100% Cloud-Native, Event-Driven Serverless Architecture, AWS Free-Tier Optimized (~$0–$2/month).*
 
-> *"If I ride to this destination, what's the probability the nearby stations have **zero free docks in 20 minutes**?"*
+[![AWS Free Tier](https://img.shields.io/badge/AWS_Free_Tier-100%25_Optimized-success?logo=amazon-aws)](docs/technical_spec.md)
+[![Architecture](https://img.shields.io/badge/Architecture-Serverless_Event--Driven-blue?logo=serverless)](docs/adr_001_serverless_migration.md)
+[![Target City](https://img.shields.io/badge/City-Lyon_(V%C3%A9lo'v)-orange)](https://api.cyclocity.fr/contracts/lyon/gbfs/v3/gbfs.json)
+[![Model](https://img.shields.io/badge/Model-XGBoost_(PR--AUC_0.847)-success?logo=scikit-learn)](config/model.json)
+
+---
+
+## 1. The Problem
+
+In high-density urban bike-share networks (such as **Vélo'v in Lyon** or Vélib' in Paris), cyclists regularly experience the "full dock frustration": you pedal 20 minutes to your destination only to find **zero free docks**, forcing you into unplanned detours.
+
+**DockSure** solves this by delivering real-time probabilistic forecasts:
+$$\mathbb{P}(\text{Available Docks at } t + 20\text{ min} = 0)$$
+
+If a station has a high probability ($\ge 60\%$) of being full upon arrival, the cyclist is proactively alerted and guided to the lowest-risk neighboring station.
+
+---
+
+## 2. Serverless Event-Driven Architecture
+
+Instead of running 24/7 server clusters (like Kafka or Flink), DockSure uses an **event-driven, serverless pipeline** that auto-scales on demand:
 
 ```
-EventBridge 1/min ─► collector Lambda ─► S3 Bronze (raw JSON, the replay source)
-                                            │  S3 ObjectCreated
-                                            ▼
-                         processor Lambda (reserved concurrency 1)
-                           validate ─► features ─► XGBoost ─► quarantine/ (bad rows, S3)
-                           state/ (per-station history, S3)
-                                            │
-                                            ▼
-                         DynamoDB station_latest ─► API Lambda ─► map
+GBFS Feed ──► Collector Lambda (1/min) ──► Bronze Data Lake (S3 raw .json.gz)
+                                                │
+                                                ▼ (s3:ObjectCreated)
+                                      Processor Lambda (XGBoost)
+                                                │ (write-throttled)
+                                                ▼
+                                      DynamoDB station_latest
+                                                │
+                                                ▼
+                                      API Lambda (Function URL) ──► Interactive Web Map
 ```
 
-The model is **pretrained on ~13 months of Lyon history** (12-minute snapshots from [bike-sharing-history](https://github.com/MaxHalford/bike-sharing-history)). On the newest 10% of rows (held out, chronological):
+### Key Architectural Choices:
+1. **S3-Triggered Processing:** New snapshots in Bronze wake the **Processor Lambda** via S3 `ObjectCreated` events. No polling servers, no idle cost.
+2. **Stateful Feature Extraction:** Station history is maintained in an S3 state object (`state/processor/<system>.json.gz`), providing historical lags (15m, 30m) without database overhead.
+3. **Write Throttling:** DynamoDB updates are emitted only when dock counts change, operational status flips, or predicted probability moves by $\ge 2\%$.
+4. **Resilience & Quarantine:** Malformed records route to `quarantine/` in S3; processing failures route to an SQS Dead-Letter Queue (DLQ).
+5. **FinOps & Cost:** Total monthly AWS cost is **~$0 to $2/month** (strictly S3 PUT requests and Lambda invocations; zero EC2). Pausing collection (`-var collect_enabled=false`) drops cost to **$0.00**.
 
-| Model | PR-AUC | ROC-AUC | Brier | PR-AUC on stations *not full now* |
+---
+
+## 3. Machine Learning Benchmark (XGBoost)
+
+The production model is **pretrained on ~13 months of Lyon history** (12-minute snapshots from [bike-sharing-history](https://github.com/MaxHalford/bike-sharing-history)). On the held-out 10% chronological test set:
+
+| Model | PR-AUC | ROC-AUC | Brier Score | PR-AUC on stations *not full now* |
 |---|---|---|---|---|
 | Persistence ("full stays full") | 0.614 | 0.877 | 0.0330 | 0.018 |
-| Logistic Regression | 0.655 | 0.977 | 0.0647 | 0.256 |
-| **XGBoost (promoted)** | **0.847** | **0.985** | **0.0237** | **0.319** |
+| Logistic Regression (Baseline) | 0.655 | 0.977 | 0.0647 | 0.256 |
+| **XGBoost (Production)** | **0.847** | **0.985** | **0.0237** | **0.319** |
 
-Lower Brier is better. The last column shows the useful case: a station that is not full yet but will be. There the base rate is 1.8%.
+*Lower Brier score is better. The last column shows the most critical rider scenario: a station that currently has docks, but will be completely full in 20 minutes.*
 
-## Run locally
+---
 
-Requires Docker (small: SeaweedFS, DynamoDB Local, Postgres, Iceberg REST) and Python 3.11+. No Kafka, no Flink.
+## 4. Quickstart: Run Locally
+
+### Option A: Standalone Instant PoC (Zero Docker, Zero AWS)
+You can run the full interactive pipeline locally in **5 seconds** without Docker:
 
 ```bash
-python3 -m venv venv && venv/bin/pip install -r requirements-ml.txt
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+python run_poc.py
+```
+Open **http://localhost:8000** to view all ~466 live Lyon stations, color-coded risk levels, and bike routing.
+
+---
+
+### Option B: Local Containerized Stack
+Runs the storage and serverless emulation locally (SeaweedFS, DynamoDB Local, Postgres, Iceberg REST):
+
+```bash
 docker compose up -d --build           # storage + collector + processor + API
 
-# pretrain (once): import history into Bronze, build gold.training_dataset, train + promote
+# Pretrain & build dataset (once)
 set -a; . ./.env.example; set +a
-venv/bin/python -m ml.history --months 2025-09:2026-09
-venv/bin/python -m ml.build_dataset --source history --months 2025-09:2026-09
-venv/bin/python -m ml.train            # writes models/production.json; the processor picks it up within 5 min
+venv/bin/python -m ml.cli retrain --start 2025-09 --end 2026-09
 ```
 
-| What | Where |
+| Service | Port / URL |
 |---|---|
-| Map + API | http://localhost:8000 (`/stations`, `/predictions/{system_id}/{station_id}`) |
-| Iceberg REST catalog (Postgres-backed) | http://localhost:8181 |
-| S3 file browser (SeaweedFS, no login, localhost only) | http://localhost:8888/buckets/lakehouse/ |
+| **Web Map & API** | http://localhost:8000 (`/stations`, `/predictions/{system_id}/{station_id}`) |
+| **S3 Browser (SeaweedFS)** | http://localhost:8888/buckets/lakehouse/ |
+| **Iceberg REST Catalog** | http://localhost:8181 |
 
-Station probabilities appear about a minute after the first snapshot and a trained model exist. With no state, the processor warms up from the last hour of Bronze.
+---
 
-Tests (no Docker needed): `for t in collector.test_collector processor.test_normalize processor.test_processor features.test_station_features ml.test_labels ml.test_history ml.test_report ml.test_idempotency; do venv/bin/python -m $t; done`
+## 5. Model Retraining (MLOps Pipeline)
 
-Re-running `docker compose up` is safe. The processor reads every Bronze snapshot after its saved position, so a stop or crash only delays updates. To replay from Bronze, delete `state/processor/<system>.json.gz` in the bucket.
-
-Map tiles come from OSM France (no API key) and address search from Photon, because `tile.openstreetmap.org` and Nominatim are blocked on some networks.
-
-## Retrain the model
-
-The archive publishes a month after it ends, so retrain once a month, on the whole history in S3, up to the last completed month. From the project root, with the stack up (`docker compose up -d`):
-
+Retrain with a single command on historical or collected data:
 ```bash
-set -a; . ./.env; set +a                                           # once per terminal
-venv/bin/python -m ml.history --months 2025-09:latest              # download months not yet in S3 (skips existing; skips a month not published yet)
-venv/bin/python -m ml.build_dataset --source history --months 2025-09:latest   # rebuild gold.training_dataset (new Iceberg snapshot)
-venv/bin/python -m ml.train                                        # train, evaluate, promote only if it passes the rule
+python -m ml.cli retrain                     # automated import -> dataset -> train -> promote
+python -m ml.cli retrain --force             # rebuild and retrain everything
+python -m ml.cli config                      # display active hyperparameter config
 ```
 
-`scripts/retrain_monthly.sh` runs all of it, and it is **safe to run as often as you like**: only one run at a time (a second one exits at once), months already in S3 are not downloaded again, the dataset is rebuilt only when its inputs changed (month files, feature version, horizon), training is skipped when the dataset snapshot already has a model, and the processor reloads `models/production.json` itself (checked every 5 minutes), so nothing is restarted. `RETRAIN_FORCE=1 scripts/retrain_monthly.sh` rebuilds and retrains anyway, which you need after editing feature or label code without bumping `FEATURE_VERSION`. `latest` means the last completed calendar month, so a month still running is never imported. Set `HISTORY_START` to change where the history begins. After `pip install -r requirements-ml.txt` (it now includes matplotlib), every `ml.train` run appends its results to `model_output/`:
+* **Configuration:** [`config/model.json`](config/model.json) defines XGBoost hyperparameters (depth 6, eta 0.1, logloss early stopping), chronological train/val/test splits, and automated promotion thresholds (`min_pr_auc: 0.3`).
+* **Evaluation Artifacts:** Each run saves ROC, PR, calibration, and training curves into `model_output/<version>/`, logging metrics to `model_output/metrics.jsonl`.
 
-| File | Content |
-|---|---|
-| `model_output/runs.csv` | One row per run, appended: model version, dataset snapshot, split sizes, promoted yes/no, and PR-AUC, ROC-AUC, F1, precision, recall, Brier for persistence, Logistic Regression and XGBoost |
-| `model_output/history.png` | PR-AUC and ROC-AUC of every run side by side, to see whether retraining helps or the model degrades |
-| `model_output/<model_version>/training_curve.png` | XGBoost log loss and PR-AUC per boosting round, train sample vs validation, with the early-stopping round |
-| `model_output/<model_version>/pr_curve.png`, `roc_curve.png` | Precision-recall and ROC curves on the test set, all three models |
-| `model_output/<model_version>/calibration.png`, `metadata.json` | Predicted vs observed full rate, and the run's full metadata |
+---
 
-Logistic Regression has no per-round loss, so the loss curve covers XGBoost only. Compare runs in `history.png` before trusting a new model: the test period moves later with each month of data, so scores are not strictly like for like.
+## 6. Deploy to AWS
 
-**One command:** `python -m ml.cli retrain` (history import → dataset → train/promote); add `--force` to rebuild everything, `--start/--end YYYY-MM` for a range, `--skip-history`. `python -m ml.cli train` runs only the training step, `python -m ml.cli config` prints the effective config. `scripts/retrain_monthly.sh` now calls this.
-
-**Config:** `config/model.json` holds the XGBoost parameters (`num_boost_round`, `early_stopping_rounds`, seed), the chronological split, the Logistic Regression baseline, and the promotion rule (`min_pr_auc`, `must_beat`). The last eval metric (logloss) drives early stopping on purpose: stopping on aucpr alone halted after ~6 trees with under-confident probabilities. The config used is stored in each run's `metadata.json`.
-
-**Metrics log:** every run appends to `model_output/train.log` (human-readable) and `model_output/metrics.jsonl` (one JSON line per model per run: PR-AUC, ROC-AUC, precision, recall, F1, Brier, threshold, confusion matrix, not-full-now subset).
-
-## Deploy to AWS (cheapest setup)
-
-One Terraform stack, `infra/base`, all serverless: about **$1–2/month** idle-to-busy, mostly S3 requests. No EC2, no Kafka, no Flink.
+Deploy the entire stack with a single Terraform command:
 
 ```bash
-scripts/package.sh                                   # dist/lambda.zip (collector, API) + dist/processor.zip (xgboost-cpu, numpy; ~214 MB unzipped of the 250 MB limit)
-cd infra/base && terraform init && terraform apply -var alert_email=you@example.com
-# -> outputs: bucket, map_url
+# 1. Package Lambda deployment bundles
+scripts/package.sh                           # dist/lambda.zip (collector, API) + dist/processor.zip (XGBoost)
 
-# copy the trained model to AWS (from the local S3 store)
-aws --endpoint-url http://localhost:9000 s3 cp s3://lakehouse/models/ ./dist/models --recursive
+# 2. Deploy Infrastructure
+cd infra/base
+terraform init
+terraform apply -var alert_email=you@example.com
+# Outputs: bucket name and public map_url
+
+# 3. Copy trained model to S3
 aws s3 cp ./dist/models s3://<bucket>/models --recursive
 
-terraform apply -var alert_email=you@example.com -var collect_enabled=false   # pause collection between demos (~$0)
+# Pause collection between demos to keep costs at $0.00:
+terraform apply -var alert_email=you@example.com -var collect_enabled=false
 ```
 
-| Concern | Local | AWS |
-|---|---|---|
-| Collector | container loop | Lambda + EventBridge Scheduler (1/min) |
-| Stream + processing | `python -m processor.processor` loop | S3 ObjectCreated → processor Lambda (concurrency 1, failures → SQS DLQ) |
-| Object store | SeaweedFS | S3 |
-| Catalog (training only) | Iceberg REST | Glue Data Catalog |
-| Online store | DynamoDB Local | DynamoDB (on-demand) |
-| API + map | container | Lambda Function URL |
-| Alerts / budget | — | CloudWatch alarms → SNS email, $10 budget alert |
+---
 
-Not used, on purpose: MSK, Managed Flink, Kinesis (billed while idle), EC2/Fargate, NAT, API Gateway.
+## 7. Project Documentation (`docs/`)
 
-## Configuration
+The full engineering and academic documentation is organized in [`docs/`](docs/):
 
-- **Containers:** `config/local.env`.
-- **Host tools:** `.env.example` (Lyon values). Copy it to `.env` (gitignored) for local use.
-- **Change city:** set `GBFS_URL`, `SYSTEM_ID`, `CITY_ID`, `COUNTRY` and `TIMEZONE`. No code change needed. GBFS v1, v2 and v3 are all supported. The code defaults are Lyon.
-- **Forecast horizon:** `FORECAST_HORIZON_MINUTES` (default 20).
+| Document | Description |
+|---|---|
+| **[docs/technical_spec.md](docs/technical_spec.md)** | **Technical Specifications (Cahier des Charges):** Schemas, data contracts, DynamoDB design, and API endpoints. |
+| **[docs/adr_001_serverless_migration.md](docs/adr_001_serverless_migration.md)** | **Architecture Decision Record (ADR):** Detailed trade-off analysis justifying the pivot from Kafka/Flink to Serverless. |
+| **[docs/ui_ux_improvements.md](docs/ui_ux_improvements.md)** | **UI/UX Audit & Product Evolution:** Analysis of departure vs. arrival workflows, dynamic ETA horizons, and navigation handoff. |
+| **[docs/roadmap.md](docs/roadmap.md)** | **Delivery Roadmap & Work Breakdown:** 5 project phases and balanced 3-member role allocation. |
+| **[docs/legacy_architecture.md](docs/legacy_architecture.md)** | **Legacy Architecture Reference:** Full technical documentation of the initial Flink/Kafka/Iceberg prototype (v1.0). |
 
-See [CODE_TRACK.md](CODE_TRACK.md) for how every part works.
+---
+
+## 8. Repository Structure
+
+```text
+.
+├── docs/                 <- Specifications, ADR, UI/UX audit, and delivery roadmap
+├── collector/            <- GBFS ingestion Lambda (hourly info + minutely status)
+├── processor/            <- S3-triggered event processor, validation, features & XGBoost
+├── features/             <- Mathematical time-series feature engineering (18 features)
+├── ml/                   <- Offline dataset building, XGBoost training CLI, and reporting
+├── serving/              <- Interactive Leaflet Web GIS (map.html) and Serverless API handler
+├── infra/base/           <- 100% Serverless Terraform IaC (S3, Lambdas, DynamoDB, SQS DLQ)
+├── config/               <- Model hyperparameters (config/model.json) & environment files
+├── run_poc.py            <- Standalone local PoC runner (Zero-Docker, Zero-Cloud)
+└── requirements.txt      <- Minimal Python dependencies
+```
