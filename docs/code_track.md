@@ -21,7 +21,7 @@ collector/ ─► S3 Bronze ─► processor/ (validate → features → XGBoost
 | `config/` | Container env (`local.env`), SeaweedFS S3 identities. |
 | `infra/base` | All of AWS: S3, Glue DBs, DynamoDB, collector + processor + API Lambdas, scheduler, S3 trigger, DLQ, alarms, budget. |
 | `scripts/` | `package.sh` (deploy zips), `retrain_monthly.sh`. |
-| `check_gbfs.py` | Feed health check: prints every field of each feed, flags missing fields / staleness. |
+| `scripts/check_gbfs.py` | Feed health check: prints every field of each feed, flags missing fields / staleness. |
 | `docker-compose.yml` | Local stack. |
 
 ---
@@ -112,7 +112,7 @@ collector/ ─► S3 Bronze ─► processor/ (validate → features → XGBoost
 
 ## Defaults
 
-- Code defaults for `GBFS_URL`, `SYSTEM_ID`, `CITY_ID`, `COUNTRY`, `TIMEZONE` in `collector/collector.py` and `check_gbfs.py` are Lyon (Vélo'v), so a missing env var can no longer silently collect another city.
+- Code defaults for `GBFS_URL`, `SYSTEM_ID`, `CITY_ID`, `COUNTRY`, `TIMEZONE` in `collector/collector.py` and `scripts/check_gbfs.py` are Lyon (Vélo'v), so a missing env var can no longer silently collect another city.
 
 ## Known limits (`ponytail` notes)
 
