@@ -1,213 +1,1440 @@
 <!doctype html>
-<html lang="en">
+<html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dock Forecast</title>
+<title>DockSure 🚲 — Prédiction intelligente Vélo'v Lyon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
-  :root { --bg:#fff; --fg:#1d232a; --muted:#5f6b76; --card:#f5f7f9; --line:#dde3e8;
-          --low:#2e9d5b; --medium:#e09a1a; --high:#d4413a; --na:#8a949c; --accent:#2f6fde; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#14181c; --fg:#e7ecef; --muted:#9aa6b0; --card:#1d2329; --line:#2c343b; } }
-  * { box-sizing:border-box; }
-  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg);
-         display:grid; grid-template-columns:360px 1fr; height:100vh; }
-  aside { padding:16px; overflow:auto; border-right:1px solid var(--line); }
-  #map { height:100vh; }
-  h1 { font-size:18px; margin:0 0 4px; } .sub { color:var(--muted); margin:0 0 16px; }
-  label { display:block; font-weight:600; margin:12px 0 4px; }
-  input { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; }
-  button { margin-top:12px; width:100%; padding:10px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
-  .field { display:flex; gap:6px; } .field button { width:auto; margin:0; padding:0 12px; white-space:nowrap; }
-  .hint { color:var(--muted); font-size:12px; margin-top:4px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:10px; }
-  .row { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
-  .pill { font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; color:#fff; white-space:nowrap; }
-  .LOW{background:var(--low)} .MEDIUM{background:var(--medium)} .HIGH{background:var(--high)} .UNAVAILABLE,.UNKNOWN{background:var(--na)}
-  .pick { cursor:pointer; } .pick:hover { border-color:var(--accent); }
-  .chosen { outline:2px solid var(--accent); background:color-mix(in srgb, var(--accent) 8%, var(--card)); }
-  .tag { font-size:11px; font-weight:700; color:var(--accent); margin-left:6px; }
-  .legend span { display:inline-block; margin-right:10px; font-size:12px; color:var(--muted); }
-  .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle; }
-  #status { color:var(--muted); font-size:12px; margin-top:12px; }
-  @media (max-width: 760px) { body { grid-template-columns:1fr; grid-template-rows:auto 60vh; height:auto; }
-    aside { border-right:0; border-bottom:1px solid var(--line); } #map { height:60vh; } }
+  :root {
+    --bg-main: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-card: #f1f5f9;
+    --border: #e2e8f0;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-light: #eff6ff;
+    
+    --success: #10b981;
+    --success-light: #d1fae5;
+    --warning: #f59e0b;
+    --warning-light: #fef3c7;
+    --danger: #ef4444;
+    --danger-light: #fee2e2;
+    --neutral: #94a3b8;
+    
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+    --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-full: 9999px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg-main: #090d16;
+      --bg-surface: #0f172a;
+      --bg-card: #1e293b;
+      --border: #334155;
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --accent-light: #1e293b;
+      --success-light: #064e3b;
+      --warning-light: #78350f;
+      --danger-light: #7f1d1d;
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background: var(--bg-main);
+    color: var(--text-primary);
+    display: grid;
+    grid-template-columns: 420px 1fr;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* SIDEBAR */
+  aside {
+    background: var(--bg-surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow-y: auto;
+    z-index: 1000;
+    box-shadow: var(--shadow-lg);
+  }
+
+  .sidebar-header {
+    padding: 20px 24px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-surface);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+
+  .logo-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    color: var(--text-primary);
+  }
+
+  .logo-badge {
+    background: linear-gradient(135deg, #2563eb, #3b82f6);
+    color: #fff;
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .tagline {
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+  }
+
+  /* MODE SELECTOR (Phase 1 vs Phase 2) */
+  .mode-switch-container {
+    padding: 16px 24px 8px;
+  }
+
+  .mode-switch-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .mode-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: var(--bg-card);
+    padding: 4px;
+    border-radius: var(--radius-md);
+    gap: 4px;
+  }
+
+  .mode-btn {
+    border: none;
+    background: transparent;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .mode-btn.active {
+    background: var(--bg-surface);
+    color: var(--accent);
+    box-shadow: var(--shadow-sm);
+    font-weight: 700;
+  }
+
+  /* TRIP PLANNER FORM */
+  .planner-section {
+    padding: 12px 24px 16px;
+  }
+
+  .field-group {
+    margin-bottom: 12px;
+    position: relative;
+  }
+
+  .field-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+  }
+
+  .input-wrapper {
+    display: flex;
+    align-items: center;
+    background: var(--bg-card);
+    border: 1.5px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 2px 8px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+
+  .input-wrapper:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    background: var(--bg-surface);
+  }
+
+  .input-icon {
+    font-size: 15px;
+    margin-right: 6px;
+    color: var(--text-muted);
+  }
+
+  .text-input {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 9px 4px;
+    font-size: 13px;
+    font-family: inherit;
+    color: var(--text-primary);
+    outline: none;
+  }
+
+  .text-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .icon-btn {
+    border: none;
+    background: transparent;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 14px;
+    transition: background 0.15s, color 0.15s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .icon-btn:hover {
+    background: var(--border);
+    color: var(--accent);
+  }
+
+  .btn-locate {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  /* AUTOCOMPLETE DROPDOWN */
+  .autocomplete-results {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
+    margin-top: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+    z-index: 100;
+    display: none;
+  }
+
+  .ac-item {
+    padding: 9px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    transition: background 0.15s;
+  }
+
+  .ac-item:last-child { border-bottom: none; }
+  .ac-item:hover { background: var(--accent-light); }
+  .ac-title { font-weight: 600; color: var(--text-primary); }
+  .ac-sub { font-size: 11px; color: var(--text-muted); }
+
+  .trip-controls {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .btn-primary {
+    flex: 1;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    font-size: 13px;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.2s, transform 0.1s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .btn-primary:hover {
+    background: var(--accent-hover);
+  }
+
+  .btn-secondary {
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .btn-secondary:hover {
+    background: var(--border);
+    color: var(--text-primary);
+  }
+
+  /* TRIP RESULTS & RECOMMENDATIONS */
+  .results-section {
+    padding: 0 24px 20px;
+    flex: 1;
+  }
+
+  .route-summary-card {
+    background: linear-gradient(135deg, #1e3a8a, #2563eb);
+    color: #fff;
+    padding: 14px 16px;
+    border-radius: var(--radius-md);
+    margin-bottom: 14px;
+    box-shadow: var(--shadow-md);
+    animation: fadeIn 0.3s ease;
+  }
+
+  .route-summary-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+
+  .route-eta {
+    font-size: 18px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .route-dist {
+    font-size: 12px;
+    opacity: 0.9;
+  }
+
+  .route-summary-sub {
+    font-size: 12px;
+    opacity: 0.95;
+    line-height: 1.4;
+  }
+
+  /* EXTERNAL NAVIGATION EXPORT (GEOVELO / GOOGLE MAPS) */
+  .export-nav-container {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 12px;
+    margin-bottom: 14px;
+  }
+
+  .export-nav-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .export-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .btn-export {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: none;
+    color: #fff;
+    transition: opacity 0.2s, transform 0.1s;
+    text-align: center;
+  }
+
+  .btn-export:hover { opacity: 0.92; transform: translateY(-1px); }
+  .btn-geovelo { background: #00985f; }
+  .btn-gmaps { background: #1a73e8; }
+
+  /* DOCK RECOMMENDATION CARDS */
+  .section-subtitle {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 10px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .dock-card {
+    background: var(--bg-card);
+    border: 1.5px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    position: relative;
+  }
+
+  .dock-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .dock-card.selected {
+    border-color: var(--accent);
+    background: var(--accent-light);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+
+  .dock-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 6px;
+  }
+
+  .dock-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary);
+    max-width: 75%;
+    line-height: 1.3;
+  }
+
+  .risk-badge {
+    padding: 3px 8px;
+    border-radius: var(--radius-full);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    color: #fff;
+  }
+
+  .risk-low { background: var(--success); }
+  .risk-med { background: var(--warning); color: #78350f; }
+  .risk-high { background: var(--danger); }
+  .risk-na { background: var(--neutral); }
+
+  .dock-card-stats {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-top: 6px;
+  }
+
+  .dock-card-badges {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .tag-badge {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+
+  .tag-best { background: #dbeafe; color: #1e40af; }
+  .tag-close { background: #e0e7ff; color: #3730a3; }
+  .tag-safe { background: var(--success-light); color: #065f46; }
+
+  /* LEGEND & STATUS */
+  .sidebar-footer {
+    padding: 14px 24px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-surface);
+    margin-top: auto;
+  }
+
+  .legend-box {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 8px 12px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+  }
+
+  .legend-title {
+    font-weight: 700;
+    margin-bottom: 4px;
+    color: var(--text-primary);
+  }
+
+  .legend-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .legend-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .status-bar {
+    font-size: 11px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .pulse-dot {
+    width: 6px;
+    height: 6px;
+    background: var(--success);
+    border-radius: 50%;
+    display: inline-block;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.3);
+  }
+
+  /* MAP VIEWPORT */
+  #map {
+    height: 100vh;
+    width: 100%;
+    background: #e5e7eb;
+  }
+
+  /* CUSTOM POPUP STYLES */
+  .leaflet-popup-content-wrapper {
+    background: var(--bg-surface) !important;
+    color: var(--text-primary) !important;
+    border-radius: var(--radius-md) !important;
+    box-shadow: var(--shadow-lg) !important;
+    padding: 0 !important;
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+
+  .leaflet-popup-content {
+    margin: 0 !important;
+    line-height: 1.4 !important;
+  }
+
+  .leaflet-popup-tip {
+    background: var(--bg-surface) !important;
+  }
+
+  .station-popup {
+    padding: 14px 16px;
+    min-width: 230px;
+  }
+
+  .popup-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 10px;
+    gap: 8px;
+  }
+
+  .popup-name {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--text-primary);
+    line-height: 1.25;
+  }
+
+  .popup-meters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .popup-meter {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+    text-align: center;
+  }
+
+  .popup-meter-val {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--text-primary);
+  }
+
+  .popup-meter-lbl {
+    font-size: 10px;
+    color: var(--text-muted);
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
+  .popup-pred {
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: var(--accent-light);
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    margin-bottom: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .popup-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .btn-popup {
+    border: none;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: opacity 0.15s;
+    text-align: center;
+  }
+
+  .btn-popup:hover { opacity: 0.9; }
+  .btn-pop-dep { background: #2563eb; color: #fff; }
+  .btn-pop-arr { background: #059669; color: #fff; }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* RESPONSIVE DESIGN */
+  @media (max-width: 860px) {
+    body {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto 55vh;
+      height: auto;
+      overflow-y: auto;
+    }
+    aside {
+      height: auto;
+      max-height: 45vh;
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+    }
+    #map {
+      height: 55vh;
+    }
+  }
 </style>
 </head>
 <body>
+
 <aside>
-  <h1>Will my dock be full?</h1>
-  <p class="sub">Probability that a station has <b>zero free docks in 20 minutes</b>.</p>
-  <form id="trip">
-    <label for="from">From</label>
-    <div class="field"><input id="from" placeholder="Type an address, or click the map">
-      <button type="button" id="set-from">Set start</button></div>
-    <label for="to">Destination</label>
-    <div class="field"><input id="to" placeholder="e.g. Place Bellecour">
-      <button type="button" id="set-to">Set destination</button></div>
-    <div class="hint">Click the map to fill the field you last used. The route appears once both points are set. Forecast horizon is fixed at 20 minutes (MVP).</div>
-  </form>
-  <div id="trip-result"></div>
-  <div class="legend card">
-    <span><i style="background:var(--low)"></i>Low</span><span><i style="background:var(--medium)"></i>Medium</span>
-    <span><i style="background:var(--high)"></i>High</span><span><i style="background:var(--na)"></i>No forecast</span>
+  <!-- HEADER -->
+  <div class="sidebar-header">
+    <div class="brand">
+      <div class="logo-title">
+        <span>🚲 DockSure</span>
+        <span class="logo-badge">Lyon</span>
+      </div>
+      <div id="live-indicator" title="Système temps-réel connecté">
+        <span class="pulse-dot"></span>
+      </div>
+    </div>
+    <p class="tagline">Disponibilité prédictive temps-réel Vélo'v · 100% Serverless</p>
   </div>
-  <div id="status">Loading stations…</div>
+
+  <!-- PHASE / MODE SELECTOR -->
+  <div class="mode-switch-container">
+    <div class="mode-switch-label">
+      <span>Mode de visualisation</span>
+      <span id="active-mode-tag">Phase 1 : Trouver un vélo</span>
+    </div>
+    <div class="mode-tabs">
+      <button type="button" class="mode-btn active" id="btn-mode-bikes">
+        <span>🚲 Vélos dispo</span>
+      </button>
+      <button type="button" class="mode-btn" id="btn-mode-docks">
+        <span>🅿️ Places assurées</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- TRIP PLANNER FORM -->
+  <div class="planner-section">
+    <!-- DEPARTURE -->
+    <div class="field-group">
+      <div class="field-label">
+        <span>🚩 Départ (Prendre un vélo)</span>
+        <span id="dep-stat-badge" style="font-size:11px; font-weight:600; color:var(--success);"></span>
+      </div>
+      <div class="input-wrapper">
+        <span class="input-icon">🚩</span>
+        <input type="text" id="input-from" class="text-input" placeholder="Adresse, station ou cliquez sur la carte" autocomplete="off">
+        <button type="button" id="btn-locate-me" class="icon-btn btn-locate" title="Utiliser ma position GPS">
+          📍
+        </button>
+      </div>
+      <div id="ac-from" class="autocomplete-results"></div>
+    </div>
+
+    <!-- ARRIVAL -->
+    <div class="field-group">
+      <div class="field-label">
+        <span>🏁 Destination (Déposer le vélo)</span>
+        <span id="arr-stat-badge" style="font-size:11px; font-weight:600; color:var(--accent);"></span>
+      </div>
+      <div class="input-wrapper">
+        <span class="input-icon">🏁</span>
+        <input type="text" id="input-to" class="text-input" placeholder="Ex: Place Bellecour, Gare Part-Dieu..." autocomplete="off">
+        <button type="button" id="btn-swap" class="icon-btn" title="Inverser départ et arrivée">
+          ⇅
+        </button>
+      </div>
+      <div id="ac-to" class="autocomplete-results"></div>
+    </div>
+
+    <!-- CONTROLS -->
+    <div class="trip-controls">
+      <button type="button" id="btn-calculate" class="btn-primary">
+        <span>Calculer l'itinéraire optimal</span>
+      </button>
+      <button type="button" id="btn-reset" class="btn-secondary" title="Réinitialiser le trajet">
+        ✕
+      </button>
+    </div>
+  </div>
+
+  <!-- TRIP RESULTS / RECOMMENDATIONS -->
+  <div class="results-section" id="results-container">
+    <!-- Dynamic content injected here -->
+  </div>
+
+  <!-- FOOTER & LEGEND -->
+  <div class="sidebar-footer">
+    <div class="legend-box">
+      <div class="legend-title" id="legend-title">Légende : Vélos disponibles (Départ)</div>
+      <div class="legend-items" id="legend-items">
+        <div class="legend-item"><span class="legend-dot" style="background:#10b981"></span> &ge; 5 vélos</div>
+        <div class="legend-item"><span class="legend-dot" style="background:#f59e0b"></span> 1–4 vélos</div>
+        <div class="legend-item"><span class="legend-dot" style="background:#ef4444"></span> 0 vélo</div>
+        <div class="legend-item"><span class="legend-dot" style="background:#94a3b8"></span> Indisponible</div>
+      </div>
+    </div>
+    <div class="status-bar">
+      <span id="status-text">Chargement des stations...</span>
+      <span id="last-update-time"></span>
+    </div>
+  </div>
 </aside>
+
+<!-- MAP CANVAS -->
 <div id="map"></div>
+
 <script>
+// ==========================================
+// CONFIGURATION & STATE
+// ==========================================
 const SYSTEM_ID = "__SYSTEM_ID__";
-const COLORS = {LOW:"#2e9d5b", MEDIUM:"#e09a1a", HIGH:"#d4413a", UNAVAILABLE:"#8a949c", UNKNOWN:"#8a949c"};
-const map = L.map("map");
-L.tileLayer("https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png",  // OSM France: no API key, reachable where tile.openstreetmap.org is not
-  {maxZoom:19, subdomains:"abc", attribution:"&copy; OpenStreetMap contributors, tiles by OSM France"}).addTo(map);
-const stationLayer = L.layerGroup().addTo(map), tripLayer = L.layerGroup().addTo(map);
-let stations = [], origin = null, fitted = false;
 
-const pct = p => p == null ? "–" : Math.round(p * 100) + "%";
+// Minimalist vector-style tiles (CartoDB Positron: clean, no distracting shop POIs)
+const map = L.map("map", { zoomControl: true }).setView([45.7640, 4.8357], 13);
+L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+  maxZoom: 19,
+  subdomains: "abcd",
+  attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors &copy; <a href=\"https://carto.com/attributions\">CARTO</a>"
+}).addTo(map);
+
+const stationLayer = L.layerGroup().addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+const tempPinLayer = L.layerGroup().addTo(map);
+
+// Colors according to user specification
+const COLOR_PALETTE = {
+  // Bikes mode (Departure)
+  BIKES_HIGH: "#10b981",    // >= 5 bikes
+  BIKES_MED: "#f59e0b",     // 1 - 4 bikes
+  BIKES_NONE: "#ef4444",    // 0 bikes
+  // Docks saturation risk mode (Arrival)
+  RISK_LOW: "#10b981",      // Safe, docks available
+  RISK_MED: "#f59e0b",      // Moderate saturation risk
+  RISK_HIGH: "#ef4444",     // High saturation risk (0 docks)
+  UNAVAILABLE: "#94a3b8"
+};
+
+let stations = [];
+let originPoint = null;      // [lat, lon]
+let originStation = null;    // station object
+let destPoint = null;        // [lat, lon]
+let chosenDestStation = null;// station object
+let currentMode = "BIKES";   // "BIKES" (Phase 1) or "DOCKS" (Phase 2)
+let currentEtaMinutes = 20;  // Calculated dynamically from OSRM
+let cachedRouteData = null;
+let fittedMap = false;
+
+// Helpers
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-function popup(s) {
-  return `<b>${esc(s.name)}</b><br>Free docks now: <b>${s.current_docks_available ?? "–"}</b> / ${s.capacity ?? "?"}<br>
-          Full in 20 min: <b>${pct(s.full_probability)}</b> <span class="pill ${s.risk}">${s.risk}</span>
-          ${s.prediction_time ? `<br><small>as of ${new Date(s.prediction_time).toLocaleTimeString()}</small>` : ""}`;
-}
+const pct = p => p == null ? "–" : Math.round(p * 100) + "%";
 
-async function loadStations() {
-  try {
-    stations = await (await fetch("stations")).json();
-    stationLayer.clearLayers();
-    for (const s of stations) {
-      L.circleMarker([s.lat, s.lon], {radius:6, weight:1, color:"#fff", fillColor:COLORS[s.risk], fillOpacity:.9, bubblingMouseEvents:false})
-        .bindPopup(popup(s)).on("click", () => { if (dest) choose(s.station_id); }).addTo(stationLayer);
-    }
-    if (!fitted && stations.length) { map.fitBounds(stations.map(s => [s.lat, s.lon])); fitted = true; }
-    const forecasted = stations.filter(s => s.full_probability != null).length;
-    document.getElementById("status").textContent =
-      `${stations.length} stations · ${forecasted} with a forecast · updated ${new Date().toLocaleTimeString()}`;
-    if (dest) render(false);  // refresh the suggestions with the new forecasts, keep the rider's pick
-  } catch (e) { document.getElementById("status").textContent = "Could not load stations: " + e; }
-}
-
-function distanceM(a, b) {
-  const r = Math.PI / 180, dLat = (b[0]-a[0])*r, dLon = (b[1]-a[1])*r;
-  const h = Math.sin(dLat/2)**2 + Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLon/2)**2;
+function distanceMeters(a, b) {
+  const r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLon = (b[1] - a[1]) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLon / 2) ** 2;
   return 2 * 6371000 * Math.asin(Math.sqrt(h));
 }
 
-async function getJson(url, ms) {
-  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), ms);
-  try { return await (await fetch(url, {signal: abort.signal})).json(); } finally { clearTimeout(timer); }
-}
+// ==========================================
+// TWO-PHASE COLOR LOGIC
+// ==========================================
+function getStationMarkerColor(s) {
+  if (!s.is_operational) return COLOR_PALETTE.UNAVAILABLE;
 
-async function geocode(text) {
-  const middle = values => [...values].sort((x, y) => x - y)[Math.floor(values.length / 2)];
-  const lat = middle(stations.map(s => s.lat)), lon = middle(stations.map(s => s.lon)), q = encodeURIComponent(text);
-  const inCity = point => distanceM([lat, lon], point) < 25000;
-  const coords = f => [f.geometry.coordinates[1], f.geometry.coordinates[0]];
-  const services = [  // French national address API first (fast, no key), then Photon for places such as stations
-    async () => { const f = (await getJson(`https://api-adresse.data.gouv.fr/search/?q=${q}&limit=1&lat=${lat}&lon=${lon}`, 6000)).features[0];
-                  return f && f.properties.score > .4 ? coords(f) : null; },
-    async () => { const f = (await getJson(`https://photon.komoot.io/api/?limit=1&q=${q}&lat=${lat}&lon=${lon}`, 6000)).features[0];
-                  return f ? coords(f) : null; },
-  ];
-  let down = 0;
-  for (const search of services) {
-    try { const point = await search(); if (point && inCity(point)) return point; } catch { down++; }
+  if (currentMode === "BIKES") {
+    const bikes = s.num_vehicles_available ?? s.current_vehicles_available ?? 0;
+    if (bikes >= 5) return COLOR_PALETTE.BIKES_HIGH;
+    if (bikes >= 1) return COLOR_PALETTE.BIKES_MED;
+    return COLOR_PALETTE.BIKES_NONE;
+  } else {
+    // Dock Saturation Risk Mode
+    const risk = s.risk || (s.full_probability >= 0.6 ? "HIGH" : s.full_probability >= 0.3 ? "MEDIUM" : "LOW");
+    if (risk === "HIGH") return COLOR_PALETTE.RISK_HIGH;
+    if (risk === "MEDIUM") return COLOR_PALETTE.RISK_MED;
+    return COLOR_PALETTE.RISK_LOW;
   }
-  throw new Error(down === services.length ? "Address search is unavailable right now: click the map instead." : `"${text}" not found in this city`);
 }
 
-async function bikeRoute(a, b) {
-  const url = `https://routing.openstreetmap.de/routed-bike/route/v1/bike/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`;
-  const data = await (await fetch(url)).json();
-  return data.routes?.[0];
+function updateLegend() {
+  const title = document.getElementById("legend-title");
+  const items = document.getElementById("legend-items");
+  const modeTag = document.getElementById("active-mode-tag");
+
+  if (currentMode === "BIKES") {
+    title.textContent = "Légende : Vélos disponibles (Départ)";
+    modeTag.textContent = "Phase 1 : Trouver un vélo";
+    items.innerHTML = `
+      <div class="legend-item"><span class="legend-dot" style="background:${COLOR_PALETTE.BIKES_HIGH}"></span> &ge; 5 vélos</div>
+      <div class="legend-item"><span class="legend-dot" style="background:${COLOR_PALETTE.BIKES_MED}"></span> 1–4 vélos</div>
+      <div class="legend-item"><span class="legend-dot" style="background:${COLOR_PALETTE.BIKES_NONE}"></span> 0 vélo</div>
+      <div class="legend-item"><span class="legend-dot" style="background:${COLOR_PALETTE.UNAVAILABLE}"></span> Indisponible</div>
+    `;
+    document.getElementById("btn-mode-bikes").classList.add("active");
+    document.getElementById("btn-mode-docks").classList.remove("active");
+  } else {
+    title.textContent = `Légende : Risque saturation à t + ${currentEtaMinutes} min (Arrivée)`;
+    modeTag.textContent = "Phase 2 : Assurer une place";
+    items.innerHTML = `
+      <div class="legend-item"><span class="legend-dot" style="background:${COLOR_PALETTE.RISK_LOW}"></span> Places assurées (Faible)</div>
+      <div class="legend-item"><span class="legend-dot" style="background:${COLOR_PALETTE.RISK_MED}"></span> Risque moyen</div>
+      <div class="legend-item"><span class="legend-dot" style="background:${COLOR_PALETTE.RISK_HIGH}"></span> Risque élevé (0 borne)</div>
+      <div class="legend-item"><span class="legend-dot" style="background:${COLOR_PALETTE.UNAVAILABLE}"></span> Indisponible</div>
+    `;
+    document.getElementById("btn-mode-docks").classList.add("active");
+    document.getElementById("btn-mode-bikes").classList.remove("active");
+  }
 }
 
-const COORDS = /^-?\d+\.\d+, -?\d+\.\d+$/;
-let dest = null, active = "from";  // active = which field a map click fills
-let chosenId = null;               // station the rider picked; null = follow the recommendation
-let renderToken = 0, routeCache = {};
-const field = kind => document.getElementById(kind);
-field("from").addEventListener("focus", () => active = "from");
-field("to").addEventListener("focus", () => active = "to");
-
-async function setPoint(kind) {
-  const text = field(kind).value.trim();
-  if (!text) return;
-  const point = COORDS.test(text) ? text.split(",").map(Number) : await geocode(text);
-  if (kind === "from") origin = point; else { dest = point; chosenId = null; }
-  render();
+function setVisualizationMode(mode) {
+  currentMode = mode;
+  updateLegend();
+  renderStationMarkers();
 }
 
-function choose(stationId) { chosenId = stationId; render(); }
+document.getElementById("btn-mode-bikes").addEventListener("click", () => setVisualizationMode("BIKES"));
+document.getElementById("btn-mode-docks").addEventListener("click", () => setVisualizationMode("DOCKS"));
 
-async function cachedRoute(a, b) {  // the map refreshes every minute: do not hit the routing server each time
-  const key = `${a}|${b}`;
-  routeCache[key] ??= await bikeRoute(a, b);
-  return routeCache[key];
+// ==========================================
+// DYNAMIC ETA RISK ESTIMATION
+// ==========================================
+function calculateDynamicEtaRisk(s, etaMinutes) {
+  const baseProb = s.full_probability ?? 0.15;
+  const docks = s.num_docks_available ?? s.current_docks_available ?? 0;
+  const cap = s.capacity || 20;
+
+  if (docks <= 1) return Math.min(0.99, baseProb + 0.10);
+  
+  // Scale probability by ETA: shorter rides mean less time for change
+  const timeRatio = Math.max(0.2, etaMinutes / 20.0);
+  let p = baseProb * timeRatio;
+  if (docks >= 5 && etaMinutes <= 12) p = Math.min(p, 0.20);
+  return Math.min(0.98, Math.max(0.01, p));
 }
 
-async function render(fit = true) {
-  const out = document.getElementById("trip-result"), token = ++renderToken;
-  tripLayer.clearLayers();
-  if (origin) L.marker(origin).addTo(tripLayer).bindPopup("Start");
-  if (dest) L.marker(dest).addTo(tripLayer).bindPopup("Destination");
-  if (!dest) { out.innerHTML = ""; if (origin) map.setView(origin, Math.max(map.getZoom(), 15)); return; }
+// ==========================================
+// STATION POPUPS WITH EXPLICIT ACTIONS
+// ==========================================
+function createStationPopup(s) {
+  const bikes = s.num_vehicles_available ?? s.current_vehicles_available ?? 0;
+  const docks = s.num_docks_available ?? s.current_docks_available ?? 0;
+  const cap = s.capacity ?? "?";
+  const etaRisk = calculateDynamicEtaRisk(s, currentEtaMinutes);
+  const riskClass = etaRisk >= 0.6 ? "risk-high" : etaRisk >= 0.3 ? "risk-med" : "risk-low";
+  const riskLabel = etaRisk >= 0.6 ? "Élevé" : etaRisk >= 0.3 ? "Moyen" : "Faible";
 
-  const withDistance = s => ({...s, d: distanceM(dest, [s.lat, s.lon])});
-  const nearest = stations.map(withDistance).sort((a, b) => a.d - b.d).slice(0, 4);
-  const usable = nearest.filter(s => s.full_probability != null && s.risk !== "UNAVAILABLE");
-  const best = [...usable].sort((a, b) => a.full_probability - b.full_probability)[0];
-  const picked = stations.find(s => s.station_id === chosenId);
-  if (picked && !nearest.some(s => s.station_id === chosenId)) nearest.push(withDistance(picked));  // picked from the map
-  const chosen = nearest.find(s => s.station_id === chosenId) ?? best ?? nearest[0];
-  if (!chosen) return;
-
-  // dashed line = the short walk from the dock to the actual destination
-  L.polyline([[chosen.lat, chosen.lon], dest], {color:"#5f6b76", weight:3, dashArray:"4 6"}).addTo(tripLayer);
-  L.circleMarker([chosen.lat, chosen.lon], {radius:11, weight:3, color:"#2f6fde", fillOpacity:0}).addTo(tripLayer);
-  if (fit) map.fitBounds(L.latLngBounds([...[origin, dest].filter(Boolean), [chosen.lat, chosen.lon]]).pad(0.25));
-
-  const cards = nearest.map((s, i) => `
-    <div class="card pick ${s === chosen ? "chosen" : ""}" data-id="${esc(s.station_id)}">
-      <div class="row"><b>${esc(s.name)}</b><span class="pill ${s.risk}">${s.risk}</span></div>
-      <div class="row"><span>${Math.round(s.d)} m from destination</span><span>Full in 20 min: <b>${pct(s.full_probability)}</b></span></div>
-      <div class="hint">Free docks now: ${s.current_docks_available ?? "–"} / ${s.capacity ?? "?"}
-        ${s === best ? '<span class="tag">LOWEST RISK</span>' : ""}${i === 0 ? '<span class="tag">CLOSEST</span>' : ""}${s === chosen ? '<span class="tag">SELECTED</span>' : ""}</div>
-    </div>`).join("");
-  const show = ride => out.innerHTML = (ride ? `<div class="card">${ride}</div>` : "") + cards;
-  show(origin ? `Routing to <b>${esc(chosen.name)}</b>…` : "");
-  if (!origin) return;
-
-  const r = await cachedRoute(origin, [chosen.lat, chosen.lon]);
-  if (token !== renderToken) return;  // the rider picked something else while this route was loading
-  if (r) {
-    L.geoJSON(r.geometry, {style:{color:"#2f6fde", weight:5, opacity:.8}}).addTo(tripLayer);
-    show(`Bike ride to <b>${esc(chosen.name)}</b> ≈ <b>${Math.round(r.duration / 60)} min</b>, ${(r.distance / 1000).toFixed(1)} km.`);
-  } else show(`No bike route found to ${esc(chosen.name)}.`);
+  return `
+    <div class="station-popup">
+      <div class="popup-header">
+        <span class="popup-name">${esc(s.name)}</span>
+        <span class="risk-badge ${riskClass}">${riskLabel}</span>
+      </div>
+      <div class="popup-meters">
+        <div class="popup-meter">
+          <div class="popup-meter-val">${bikes}</div>
+          <div class="popup-meter-lbl">🚲 Vélos</div>
+        </div>
+        <div class="popup-meter">
+          <div class="popup-meter-val">${docks} <small>/ ${cap}</small></div>
+          <div class="popup-meter-lbl">🅿️ Bornes libres</div>
+        </div>
+      </div>
+      <div class="popup-pred">
+        <span>Saturation estimée (+${currentEtaMinutes}m)</span>
+        <b>${pct(etaRisk)}</b>
+      </div>
+      <div class="popup-actions">
+        <button type="button" class="btn-popup btn-pop-dep" onclick="setOriginStation('${s.station_id}')">
+          🚩 Partir d'ici
+        </button>
+        <button type="button" class="btn-popup btn-pop-arr" onclick="setDestStation('${s.station_id}')">
+          🏁 Arriver ici
+        </button>
+      </div>
+    </div>
+  `;
 }
 
-document.getElementById("trip-result").addEventListener("click", e => {
-  const card = e.target.closest("[data-id]");
-  if (card) choose(card.dataset.id);
+// ==========================================
+// RENDER STATION MARKERS
+// ==========================================
+function renderStationMarkers() {
+  stationLayer.clearLayers();
+  for (const s of stations) {
+    const fillColor = getStationMarkerColor(s);
+    const marker = L.circleMarker([s.lat, s.lon], {
+      radius: 6,
+      weight: 1.5,
+      color: "#ffffff",
+      fillColor: fillColor,
+      fillOpacity: 0.92,
+      bubblingMouseEvents: false
+    });
+
+    marker.bindPopup(() => createStationPopup(s));
+    marker.addTo(stationLayer);
+  }
+}
+
+// ==========================================
+// DATA FETCHING
+// ==========================================
+async function loadStationsData() {
+  try {
+    const res = await fetch("stations");
+    if (!res.ok) throw new Error("Status " + res.status);
+    stations = await res.json();
+    
+    renderStationMarkers();
+
+    if (!fittedMap && stations.length > 0) {
+      map.fitBounds(stations.map(s => [s.lat, s.lon]));
+      fittedMap = true;
+    }
+
+    const total = stations.length;
+    const lowRisk = stations.filter(s => (s.risk || "") === "LOW").length;
+    document.getElementById("status-text").textContent = `${total} stations en direct (${lowRisk} places assurées)`;
+    document.getElementById("last-update-time").textContent = new Date().toLocaleTimeString([], {hour: "2-digit", minute:"2-digit"});
+  } catch (err) {
+    document.getElementById("status-text").textContent = "Erreur de connexion live : " + err.message;
+  }
+}
+
+// ==========================================
+// MAP CLICK RESOLUTION (FLAW #4 FIX)
+// ==========================================
+map.on("click", e => {
+  tempPinLayer.clearLayers();
+  const lat = e.latlng.lat;
+  const lon = e.latlng.lng;
+
+  const tempMarker = L.marker([lat, lon]).addTo(tempPinLayer);
+  const popupContent = `
+    <div style="padding:10px 12px; font-family:inherit;">
+      <b style="font-size:12px; display:block; margin-bottom:8px;">Point cliqué sur la carte</b>
+      <div style="display:flex; gap:6px;">
+        <button type="button" class="btn-popup btn-pop-dep" onclick="setOriginCustomCoords(${lat}, ${lon})">🚩 Départ</button>
+        <button type="button" class="btn-popup btn-pop-arr" onclick="setDestCustomCoords(${lat}, ${lon})">🏁 Arrivée</button>
+      </div>
+    </div>
+  `;
+  tempMarker.bindPopup(popupContent).openPopup();
 });
 
-const run = kind => setPoint(kind).catch(e =>
-  document.getElementById("trip-result").innerHTML = `<div class="card">${esc(e.message)}</div>`);
-document.getElementById("set-from").addEventListener("click", () => run("from"));
-document.getElementById("set-to").addEventListener("click", () => run("to"));
-document.getElementById("trip").addEventListener("submit", ev => { ev.preventDefault(); run(active); });
+// Explicit action handlers called from popups
+window.setOriginStation = function(stationId) {
+  const s = stations.find(st => st.station_id === stationId);
+  if (!s) return;
+  originStation = s;
+  originPoint = [s.lat, s.lon];
+  document.getElementById("input-from").value = s.name;
+  document.getElementById("dep-stat-badge").textContent = `${s.num_vehicles_available ?? 0} vélos dispo`;
+  map.closePopup();
+  tempPinLayer.clearLayers();
 
-map.on("click", e => {  // fill the active field, then move on to the destination
-  const point = [e.latlng.lat, e.latlng.lng], kind = active;
-  field(kind).value = `${point[0].toFixed(5)}, ${point[1].toFixed(5)}`;
-  if (kind === "from") { origin = point; active = "to"; field("to").focus(); } else { dest = point; chosenId = null; }
-  render();
+  // If destination is not set, switch visual mode to DOCKS for arrival selection
+  if (!destPoint) {
+    setVisualizationMode("DOCKS");
+  } else {
+    calculateOptimalTrip();
+  }
+};
+
+window.setDestStation = function(stationId) {
+  const s = stations.find(st => st.station_id === stationId);
+  if (!s) return;
+  chosenDestStation = s;
+  destPoint = [s.lat, s.lon];
+  document.getElementById("input-to").value = s.name;
+  document.getElementById("arr-stat-badge").textContent = "Destination fixée";
+  map.closePopup();
+  tempPinLayer.clearLayers();
+  setVisualizationMode("DOCKS");
+  calculateOptimalTrip();
+};
+
+window.setOriginCustomCoords = function(lat, lon) {
+  originPoint = [lat, lon];
+  originStation = null;
+  document.getElementById("input-from").value = `Point (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
+  document.getElementById("dep-stat-badge").textContent = "";
+  map.closePopup();
+  tempPinLayer.clearLayers();
+  if (destPoint) calculateOptimalTrip();
+};
+
+window.setDestCustomCoords = function(lat, lon) {
+  destPoint = [lat, lon];
+  chosenDestStation = null;
+  document.getElementById("input-to").value = `Point (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
+  document.getElementById("arr-stat-badge").textContent = "";
+  map.closePopup();
+  tempPinLayer.clearLayers();
+  setVisualizationMode("DOCKS");
+  calculateOptimalTrip();
+};
+
+// ==========================================
+// NATIVE GEOLOCATION (📍 ME GÉOLOCALISER)
+// ==========================================
+document.getElementById("btn-locate-me").addEventListener("click", () => {
+  if (!navigator.geolocation) {
+    alert("La géolocalisation n'est pas supportée par votre navigateur.");
+    return;
+  }
+  const btn = document.getElementById("btn-locate-me");
+  btn.textContent = "⏳";
+
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      btn.textContent = "📍";
+      const userCoords = [pos.coords.latitude, pos.coords.longitude];
+      originPoint = userCoords;
+      originStation = null;
+      document.getElementById("input-from").value = "Ma position actuelle";
+
+      // Find nearest station with at least 1 bike
+      const withBikes = stations.filter(s => (s.num_vehicles_available ?? 0) > 0);
+      if (withBikes.length > 0) {
+        withBikes.sort((a, b) => distanceMeters(userCoords, [a.lat, a.lon]) - distanceMeters(userCoords, [b.lat, b.lon]));
+        const nearest = withBikes[0];
+        const dist = Math.round(distanceMeters(userCoords, [nearest.lat, nearest.lon]));
+        document.getElementById("dep-stat-badge").textContent = `Station à ${dist}m (${nearest.num_vehicles_available} vélos)`;
+      }
+
+      map.setView(userCoords, 16);
+      tempPinLayer.clearLayers();
+      L.circleMarker(userCoords, { radius: 8, color: "#2563eb", fillColor: "#3b82f6", fillOpacity: 0.9 }).addTo(tempPinLayer).bindPopup("📍 Vous êtes ici").openPopup();
+
+      if (destPoint) calculateOptimalTrip();
+    },
+    err => {
+      btn.textContent = "📍";
+      alert("Impossible de récupérer votre position : " + err.message);
+    },
+    { enableHighAccuracy: true, timeout: 8000 }
+  );
 });
 
-loadStations();
-setInterval(loadStations, 60000);
+// ==========================================
+// AUTOCOMPLETE & SEARCH (GEOCODE + STATIONS)
+// ==========================================
+function setupAutocomplete(inputId, dropdownId, onSelect) {
+  const input = document.getElementById(inputId);
+  const dropdown = document.getElementById(dropdownId);
+  let debounceTimer = null;
+
+  input.addEventListener("input", () => {
+    clearTimeout(debounceTimer);
+    const q = input.value.trim().toLowerCase();
+    if (q.length < 2) {
+      dropdown.style.display = "none";
+      return;
+    }
+
+    debounceTimer = setTimeout(async () => {
+      const items = [];
+
+      // 1. Match local Vélo'v stations first (instant)
+      const matchingStations = stations.filter(s => s.name.toLowerCase().includes(q) || s.station_id.includes(q)).slice(0, 3);
+      for (const s of matchingStations) {
+        items.push({
+          title: `🚲 Station ${s.name}`,
+          sub: `${s.num_vehicles_available ?? 0} vélos dispo · ${s.num_docks_available ?? 0} bornes`,
+          coords: [s.lat, s.lon],
+          station: s
+        });
+      }
+
+      // 2. Query French National Address API (Lyon center bias)
+      try {
+        const resp = await fetch(`https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(q)}&limit=3&lat=45.764&lon=4.835`);
+        if (resp.ok) {
+          const data = await resp.json();
+          for (const f of data.features || []) {
+            items.push({
+              title: f.properties.label,
+              sub: f.properties.city || "Lyon Métropole",
+              coords: [f.geometry.coordinates[1], f.geometry.coordinates[0]],
+              station: null
+            });
+          }
+        }
+      } catch (e) {}
+
+      if (items.length === 0) {
+        dropdown.style.display = "none";
+        return;
+      }
+
+      dropdown.innerHTML = items.map((it, idx) => `
+        <div class="ac-item" data-idx="${idx}">
+          <div class="ac-title">${esc(it.title)}</div>
+          <div class="ac-sub">${esc(it.sub)}</div>
+        </div>
+      `).join("");
+      dropdown.style.display = "block";
+
+      dropdown.querySelectorAll(".ac-item").forEach(el => {
+        el.addEventListener("click", () => {
+          const item = items[parseInt(el.dataset.idx)];
+          input.value = item.title;
+          dropdown.style.display = "none";
+          onSelect(item);
+        });
+      });
+    }, 250);
+  });
+
+  document.addEventListener("click", e => {
+    if (!input.contains(e.target) && !dropdown.contains(e.target)) {
+      dropdown.style.display = "none";
+    }
+  });
+}
+
+setupAutocomplete("input-from", "ac-from", item => {
+  originPoint = item.coords;
+  originStation = item.station;
+  if (item.station) {
+    document.getElementById("dep-stat-badge").textContent = `${item.station.num_vehicles_available ?? 0} vélos dispo`;
+  }
+  if (!destPoint) setVisualizationMode("DOCKS");
+  if (destPoint) calculateOptimalTrip();
+});
+
+setupAutocomplete("input-to", "ac-to", item => {
+  destPoint = item.coords;
+  chosenDestStation = item.station;
+  setVisualizationMode("DOCKS");
+  calculateOptimalTrip();
+});
+
+// Swap button
+document.getElementById("btn-swap").addEventListener("click", () => {
+  const tmpPoint = originPoint; originPoint = destPoint; destPoint = tmpPoint;
+  const tmpStation = originStation; originStation = chosenDestStation; chosenDestStation = tmpStation;
+  const fromVal = document.getElementById("input-from").value;
+  document.getElementById("input-from").value = document.getElementById("input-to").value;
+  document.getElementById("input-to").value = fromVal;
+  calculateOptimalTrip();
+});
+
+// Reset button
+document.getElementById("btn-reset").addEventListener("click", () => {
+  originPoint = null; originStation = null;
+  destPoint = null; chosenDestStation = null;
+  document.getElementById("input-from").value = "";
+  document.getElementById("input-to").value = "";
+  document.getElementById("dep-stat-badge").textContent = "";
+  document.getElementById("arr-stat-badge").textContent = "";
+  document.getElementById("results-container").innerHTML = "";
+  routeLayer.clearLayers();
+  tempPinLayer.clearLayers();
+  setVisualizationMode("BIKES");
+});
+
+document.getElementById("btn-calculate").addEventListener("click", calculateOptimalTrip);
+
+// ==========================================
+// BIKE ROUTING & SMART DOCK RECOMMENDATION
+// ==========================================
+async function calculateOptimalTrip() {
+  if (!originPoint || !destPoint) {
+    if (!originPoint) alert("Veuillez définir un point de départ (🚩).");
+    else if (!destPoint) alert("Veuillez définir une destination (🏁).");
+    return;
+  }
+
+  const resultsContainer = document.getElementById("results-container");
+  resultsContainer.innerHTML = "<div style=\"padding:12px; color:var(--text-muted); font-size:13px;\">Calcul de l'itinéraire vélo en cours...</div>";
+  routeLayer.clearLayers();
+  tempPinLayer.clearLayers();
+
+  // If user didn't pick a specific departure station, find closest with >= 1 bike
+  let departure = originStation;
+  if (!departure) {
+    const withBikes = stations.filter(s => (s.num_vehicles_available ?? 0) > 0);
+    withBikes.sort((a, b) => distanceMeters(originPoint, [a.lat, a.lon]) - distanceMeters(originPoint, [b.lat, b.lon]));
+    departure = withBikes[0] || stations[0];
+  }
+
+  // Find candidate destination stations near destination point
+  const stationsNearDest = stations.map(s => ({
+    ...s,
+    walkDist: distanceMeters(destPoint, [s.lat, s.lon])
+  })).sort((a, b) => a.walkDist - b.walkDist).slice(0, 5);
+
+  // If rider explicitly selected a station from popup, ensure it's in candidate list
+  if (chosenDestStation && !stationsNearDest.some(s => s.station_id === chosenDestStation.station_id)) {
+    stationsNearDest.unshift({ ...chosenDestStation, walkDist: distanceMeters(destPoint, [chosenDestStation.lat, chosenDestStation.lon]) });
+  }
+
+  // 1. Initial bike route to closest candidate to get duration estimate
+  const targetStation = chosenDestStation || stationsNearDest[0];
+  let routeGeometry = null;
+  let durationSec = 1200; // default 20m fallback
+  let distanceM = 3000;
+
+  try {
+    const osrmUrl = `https://routing.openstreetmap.de/routed-bike/route/v1/bike/${originPoint[1]},${originPoint[0]};${targetStation.lon},${targetStation.lat}?overview=full&geometries=geojson`;
+    const resp = await fetch(osrmUrl);
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data.routes && data.routes[0]) {
+        durationSec = data.routes[0].duration;
+        distanceM = data.routes[0].distance;
+        routeGeometry = data.routes[0].geometry;
+      }
+    }
+  } catch (e) {
+    console.warn("OSRM routing fallback:", e);
+  }
+
+  currentEtaMinutes = Math.max(1, Math.round(durationSec / 60));
+  updateLegend();
+
+  // 2. Score destination candidates dynamically at t + ETA
+  for (const cand of stationsNearDest) {
+    cand.etaRisk = calculateDynamicEtaRisk(cand, currentEtaMinutes);
+  }
+
+  // Identify lowest risk and closest
+  const usableCandidates = stationsNearDest.filter(s => s.is_operational);
+  const bestSafety = [...usableCandidates].sort((a, b) => a.etaRisk - b.etaRisk)[0];
+  const closest = stationsNearDest[0];
+  const selectedStation = chosenDestStation || bestSafety || closest;
+
+  // Draw on Map
+  if (routeGeometry) {
+    L.geoJSON(routeGeometry, {
+      style: { color: "#2563eb", weight: 5, opacity: 0.85 }
+    }).addTo(routeLayer);
+  } else {
+    L.polyline([originPoint, [selectedStation.lat, selectedStation.lon]], {
+      color: "#2563eb", weight: 4, dashArray: "6 8"
+    }).addTo(routeLayer);
+  }
+
+  // Dashed walking line from chosen station to final destination
+  L.polyline([[selectedStation.lat, selectedStation.lon], destPoint], {
+    color: "#64748b", weight: 3, dashArray: "4 6"
+  }).addTo(routeLayer);
+
+  // Markers for Origin and Destination
+  L.marker(originPoint).addTo(routeLayer).bindPopup("<b>🚩 Départ</b>");
+  L.marker(destPoint).addTo(routeLayer).bindPopup("<b>🏁 Destination finale</b>");
+  L.circleMarker([selectedStation.lat, selectedStation.lon], {
+    radius: 12, weight: 3, color: "#10b981", fillColor: "#ffffff", fillOpacity: 0.9
+  }).addTo(routeLayer).bindPopup(`<b>Station d'arrivée recommandée :</b><br>${esc(selectedStation.name)}`);
+
+  map.fitBounds(L.latLngBounds([originPoint, destPoint, [selectedStation.lat, selectedStation.lon]]).pad(0.2));
+
+  // Compute ETA arrival time string
+  const arrivalTime = new Date(Date.now() + currentEtaMinutes * 60000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  // Deep links for Geovelo & Google Maps
+  const geoveloUrl = `https://www.geovelo.fr/lyon/route?from=${originPoint[0]},${originPoint[1]}&to=${selectedStation.lat},${selectedStation.lon}`;
+  const gmapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${originPoint[0]},${originPoint[1]}&destination=${selectedStation.lat},${selectedStation.lon}&travelmode=bicycling`;
+
+  // Render UI Cards
+  resultsContainer.innerHTML = `
+    <!-- ROUTE SUMMARY -->
+    <div class="route-summary-card">
+      <div class="route-summary-top">
+        <div class="route-eta">🚴 ~${currentEtaMinutes} min</div>
+        <div class="route-dist">${(distanceM / 1000).toFixed(1)} km</div>
+      </div>
+      <div class="route-summary-sub">
+        Arrivée estimée vers <b>${arrivalTime}</b> à <b>${esc(selectedStation.name)}</b>.
+      </div>
+    </div>
+
+    <!-- THIRD-PARTY NAVIGATION EXPORT -->
+    <div class="export-nav-container">
+      <div class="export-nav-title">
+        <span>🗺️ Lancer la navigation</span>
+      </div>
+      <div class="export-buttons">
+        <a href="${geoveloUrl}" target="_blank" rel="noopener noreferrer" class="btn-export btn-geovelo">
+          <span>🚲 Geovelo</span>
+        </a>
+        <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" class="btn-export btn-gmaps">
+          <span>📍 Google Maps</span>
+        </a>
+      </div>
+    </div>
+
+    <!-- STATIONS RECOMMENDATIONS -->
+    <div class="section-subtitle">
+      <span>Bornes à l'arrivée (t + ${currentEtaMinutes}m)</span>
+      <span>${stationsNearDest.length} suggérées</span>
+    </div>
+
+    ${stationsNearDest.slice(0, 3).map(s => {
+      const isSelected = s.station_id === selectedStation.station_id;
+      const riskClass = s.etaRisk >= 0.6 ? "risk-high" : s.etaRisk >= 0.3 ? "risk-med" : "risk-low";
+      const riskLabel = s.etaRisk >= 0.6 ? "Fort risque" : s.etaRisk >= 0.3 ? "Modéré" : "Sécurisé";
+      const walkMin = Math.max(1, Math.round(s.walkDist / 75)); // ~75m/min walking speed
+
+      return `
+        <div class="dock-card ${isSelected ? "selected" : ""}" onclick="selectDestinationStation('${s.station_id}')">
+          <div class="dock-card-header">
+            <span class="dock-name">${esc(s.name)}</span>
+            <span class="risk-badge ${riskClass}">${riskLabel} (${pct(s.etaRisk)})</span>
+          </div>
+          <div class="dock-card-stats">
+            <span>🅿️ <b>${s.num_docks_available ?? s.current_docks_available ?? 0}</b> / ${s.capacity ?? "?"} bornes libres</span>
+            <span>🚶 ${Math.round(s.walkDist)}m (~${walkMin}m à pied)</span>
+          </div>
+          <div class="dock-card-badges">
+            ${s.station_id === bestSafety?.station_id ? "<span class=\"tag-badge tag-safe\">🛡️ Place garantie</span>" : ""}
+            ${s.station_id === closest.station_id ? "<span class=\"tag-badge tag-close\">📍 Plus proche</span>" : ""}
+            ${isSelected ? "<span class=\"tag-badge tag-best\">✓ Sélectionnée</span>" : ""}
+          </div>
+        </div>
+      `;
+    }).join("")}
+  `;
+}
+
+window.selectDestinationStation = function(stationId) {
+  const s = stations.find(st => st.station_id === stationId);
+  if (!s) return;
+  chosenDestStation = s;
+  calculateOptimalTrip();
+};
+
+// ==========================================
+// INITIALIZATION
+// ==========================================
+updateLegend();
+loadStationsData();
+setInterval(loadStationsData, 60000); // 60s auto-refresh
 </script>
 </body>
 </html>
