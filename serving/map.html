@@ -814,13 +814,35 @@
 // ==========================================
 const SYSTEM_ID = "__SYSTEM_ID__";
 
-// Minimalist vector-style tiles (CartoDB Positron: clean, no distracting shop POIs)
+// Tile Layers: 100% Free & Open Source, zero API key required, zero watermarks
 const map = L.map("map", { zoomControl: true }).setView([45.7640, 4.8357], 13);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+
+const cyclOsmLayer = L.tileLayer("https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png", {
+  maxZoom: 18,
+  subdomains: "abc",
+  attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> &copy; <a href=\"https://www.cyclosm.org\">CyclOSM</a>"
+});
+
+const osmFrLayer = L.tileLayer("https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png", {
   maxZoom: 19,
-  subdomains: "abcd",
-  attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors &copy; <a href=\"https://carto.com/attributions\">CARTO</a>"
-}).addTo(map);
+  subdomains: "abc",
+  attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> France"
+});
+
+const esriLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+  maxZoom: 16,
+  attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ"
+});
+
+// CyclOSM by default: optimized for bicycles, highlights cycle tracks and paths
+cyclOsmLayer.addTo(map);
+
+// Layer selector control in top right
+L.control.layers({
+  "🚲 Carte Vélo (CyclOSM)": cyclOsmLayer,
+  "🗺️ Plan Standard (OSM Fr)": osmFrLayer,
+  "🏛️ Fond Gris Épuré (Esri)": esriLayer
+}, null, { position: "topright" }).addTo(map);
 
 const stationLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
