@@ -140,6 +140,11 @@
     animation: pulse 2s infinite ease-in-out;
     flex-shrink: 0;
   }
+  .live-dot-mini.error {
+    background: #ef4444;
+    box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25);
+    animation: none;
+  }
 
   .status-sep {
     color: var(--border);
@@ -1118,7 +1123,7 @@
     <!-- LIVE METRICS BAR UNDER TAGLINE -->
     <div class="header-status-row">
       <div class="status-badge-live">
-        <span class="live-dot-mini"></span>
+        <span class="live-dot-mini" id="live-dot"></span>
         <span id="status-text">Loading live stations...</span>
       </div>
       <div class="status-time-box">
@@ -1303,7 +1308,7 @@ const I18N = {
     legend_risk_med: "Moderate risk",
     legend_risk_high: "High risk (full station)",
     loading_stations: "Loading live stations...",
-    stations_live: "{total} stations: 🟢 {low} · 🟠 {med} · 🔴 {high}",
+    stations_live: "{total} live stations",
     updated_at: "Updated at",
     conn_error: "Live connection error: ",
     popup_bikes: "Available bikes",
@@ -1394,7 +1399,7 @@ const I18N = {
     legend_risk_med: "Risque moyen",
     legend_risk_high: "Fort risque (station pleine)",
     loading_stations: "Chargement des stations en direct...",
-    stations_live: "{total} stations : 🟢 {low} · 🟠 {med} · 🔴 {high}",
+    stations_live: "{total} stations en direct",
     updated_at: "Mis à jour à",
     conn_error: "Erreur de connexion live : ",
     popup_bikes: "Vélos disponibles",
@@ -1485,7 +1490,7 @@ const I18N = {
     legend_risk_med: "Nguy cơ vừa",
     legend_risk_high: "Nguy cơ cao (trạm đầy)",
     loading_stations: "Đang tải danh sách trạm...",
-    stations_live: "{total} trạm: 🟢 {low} · 🟠 {med} · 🔴 {high}",
+    stations_live: "{total} trạm trực tiếp",
     updated_at: "Cập nhật lúc",
     conn_error: "Lỗi kết nối trực tiếp: ",
     popup_bikes: "Xe khả dụng",
@@ -1621,10 +1626,7 @@ function applyLanguage(lang, isUserAction = false) {
   updateLegend();
   if (lastTotalStations > 0) {
     document.getElementById("status-text").textContent = t("stations_live")
-      .replace("{total}", lastTotalStations)
-      .replace("{low}", lastLowStations)
-      .replace("{med}", lastMedStations)
-      .replace("{high}", lastHighStations);
+      .replace("{total}", lastTotalStations);
   }
   document.documentElement.lang = lang;
 
@@ -2027,17 +2029,17 @@ async function loadStationsData() {
     }
 
     lastTotalStations = stations.length;
-    lastLowStations = stations.filter(s => (s.risk || "") === "LOW").length;
-    lastMedStations = stations.filter(s => (s.risk || "") === "MEDIUM").length;
-    lastHighStations = stations.filter(s => (s.risk || "") === "HIGH").length;
+
+    const liveDot = document.getElementById("live-dot");
+    if (liveDot) liveDot.classList.remove("error");
 
     document.getElementById("status-text").textContent = t("stations_live")
-      .replace("{total}", lastTotalStations)
-      .replace("{low}", lastLowStations)
-      .replace("{med}", lastMedStations)
-      .replace("{high}", lastHighStations);
+      .replace("{total}", lastTotalStations);
     document.getElementById("last-update-time").textContent = new Date().toLocaleTimeString([], {hour: "2-digit", minute:"2-digit"});
   } catch (err) {
+    const liveDot = document.getElementById("live-dot");
+    if (liveDot) liveDot.classList.add("error");
+
     document.getElementById("status-text").textContent = t("conn_error") + err.message;
   }
 }
