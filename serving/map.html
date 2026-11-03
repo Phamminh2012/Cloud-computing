@@ -1285,7 +1285,7 @@ const I18N = {
     from_placeholder: "Address, station or click on map",
     locate_title: "Use my GPS location",
     to_label: "Destination",
-    to_placeholder: "e.g. Place Bellecour, Gare Part-Dieu...",
+    to_placeholder: "e.g. Place Bellecour, Part-Dieu Station...",
     swap_title: "Swap departure and destination",
     btn_calculate: "Calculate optimal route",
     btn_reset: "Reset trip",
@@ -1303,15 +1303,15 @@ const I18N = {
     legend_risk_med: "Moderate risk",
     legend_risk_high: "High risk (full station)",
     loading_stations: "Loading live stations...",
-    stations_live: "{total} live stations",
+    stations_live: "{total} stations: 🟢 {low} · 🟠 {med} · 🔴 {high}",
     updated_at: "Updated at",
     conn_error: "Live connection error: ",
     popup_bikes: "Available bikes",
     popup_docks: "Free docks",
     popup_disabled: "out of order",
-    popup_saturation: "Est. dock risk at arrival (+{eta}m bike)",
+    popup_saturation: "Est. dock risk at arrival (+{eta} min bike)",
     popup_saturation_baseline: "Saturation risk in 20 min",
-    popup_saturation_dynamic: "Est. dock risk at arrival (+{eta}m bike from origin)",
+    popup_saturation_dynamic: "Est. dock risk at arrival (+{eta} min bike from origin)",
     popup_start_here: "Start here",
     popup_end_here: "End here",
     risk_low: "Low",
@@ -1337,10 +1337,10 @@ const I18N = {
     route_eta_prefix: "Total: {eta} min",
     route_arrival_prefix: "Estimated arrival around <b>{time}</b> at <b>{station}</b>.",
     point_custom: "Point",
-    dest_hint: "Choisissez un point de départ pour calculer l'itinéraire vélo complet.",
-    msg_enter_trip: "Veuillez indiquer un départ et une destination.",
-    msg_enter_origin: "Veuillez choisir un point de départ.",
-    msg_enter_dest: "Veuillez choisir une destination.",
+    dest_hint: "Select a departure point to compute the full bike route.",
+    msg_enter_trip: "Please specify both a departure and a destination.",
+    msg_enter_origin: "Please choose a departure point.",
+    msg_enter_dest: "Please choose a destination.",
     walk_leg_start: "Walk to station",
     walk_leg_end: "Walk to destination",
     bike_leg: "Bike ride",
@@ -1352,7 +1352,18 @@ const I18N = {
     basemap_label: "Base map style",
     opt_osm: "🗺️ OpenStreetMap (Detailed / Zoom+)",
     opt_cyclosm: "🚲 CyclOSM (Cycle tracks)",
-    opt_esri: "🏛️ Esri Canvas (Minimalist Gray)"
+    opt_esri: "🏛️ Esri Canvas (Minimalist Gray)",
+    docks_free: "{cap} free docks",
+    bikes_available_count: "{count} available bikes",
+    stat_walk: "{dist} m walk ({min} min)",
+    stat_walk_and_bike: "{dist} m walk ({walkMin} min) · {bikeMin} min bike",
+    minute_short: "{min} min",
+    ac_station_sub: "{bikes} bikes · {docks} docks",
+    my_location: "My location",
+    geo_unsupported: "Geolocation is not supported by your browser.",
+    geo_error: "Could not retrieve your location: ",
+    title_geovelo: "Open bike route in Geovelo",
+    title_gmaps: "Open bike route in Google Maps"
   },
   fr: {
     tagline: "Disponibilité prédictive temps-réel des stations de vélos",
@@ -1383,15 +1394,15 @@ const I18N = {
     legend_risk_med: "Risque moyen",
     legend_risk_high: "Fort risque (station pleine)",
     loading_stations: "Chargement des stations en direct...",
-    stations_live: "{total} stations en direct",
+    stations_live: "{total} stations : 🟢 {low} · 🟠 {med} · 🔴 {high}",
     updated_at: "Mis à jour à",
     conn_error: "Erreur de connexion live : ",
     popup_bikes: "Vélos disponibles",
     popup_docks: "Bornes libres",
     popup_disabled: "hors service",
-    popup_saturation: "Risque à l'arrivée (+{eta}m de vélo)",
+    popup_saturation: "Risque à l'arrivée (+{eta} min de vélo)",
     popup_saturation_baseline: "Risque de saturation dans 20 min",
-    popup_saturation_dynamic: "Risque à l'arrivée (+{eta}m de vélo du départ)",
+    popup_saturation_dynamic: "Risque à l'arrivée (+{eta} min de vélo du départ)",
     popup_start_here: "Partir d'ici",
     popup_end_here: "Arriver ici",
     risk_low: "Faible",
@@ -1432,7 +1443,18 @@ const I18N = {
     basemap_label: "Style de fond de carte",
     opt_osm: "🗺️ OpenStreetMap (Détaillé / Zoom+)",
     opt_cyclosm: "🚲 CyclOSM (Pistes cyclables)",
-    opt_esri: "🏛️ Esri Canvas (Gris épuré)"
+    opt_esri: "🏛️ Esri Canvas (Gris épuré)",
+    docks_free: "{cap} places libres",
+    bikes_available_count: "{count} vélos disponibles",
+    stat_walk: "{dist} m à pied ({min} min)",
+    stat_walk_and_bike: "{dist} m à pied ({walkMin} min) · {bikeMin} min vélo",
+    minute_short: "{min} min",
+    ac_station_sub: "{bikes} vélos · {docks} bornes",
+    my_location: "Ma position",
+    geo_unsupported: "La géolocalisation n'est pas prise en charge par votre navigateur.",
+    geo_error: "Impossible d'obtenir votre position : ",
+    title_geovelo: "Itinéraire vélo dans Geovelo",
+    title_gmaps: "Itinéraire vélo dans Google Maps"
   },
   vi: {
     tagline: "Dự đoán tình trạng trạm xe đạp chia sẻ thời gian thực",
@@ -1463,15 +1485,15 @@ const I18N = {
     legend_risk_med: "Nguy cơ vừa",
     legend_risk_high: "Nguy cơ cao (trạm đầy)",
     loading_stations: "Đang tải danh sách trạm...",
-    stations_live: "{total} trạm trực tiếp",
+    stations_live: "{total} trạm: 🟢 {low} · 🟠 {med} · 🔴 {high}",
     updated_at: "Cập nhật lúc",
     conn_error: "Lỗi kết nối trực tiếp: ",
     popup_bikes: "Xe khả dụng",
     popup_docks: "Chỗ trống",
     popup_disabled: "tạm ngưng",
-    popup_saturation: "Dự báo khi đến nơi (+{eta}p xe đạp)",
+    popup_saturation: "Dự báo khi đến nơi (+{eta} phút xe đạp)",
     popup_saturation_baseline: "Nguy cơ kín chỗ trong 20 phút",
-    popup_saturation_dynamic: "Dự báo khi đến nơi (+{eta}p xe đạp từ xuất phát)",
+    popup_saturation_dynamic: "Dự báo khi đến nơi (+{eta} phút xe đạp từ xuất phát)",
     popup_start_here: "Đi từ đây",
     popup_end_here: "Đến đây",
     risk_low: "Thấp",
@@ -1497,6 +1519,10 @@ const I18N = {
     route_eta_prefix: "Tổng cộng: {eta} phút",
     route_arrival_prefix: "Dự kiến đến khoảng <b>{time}</b> tại <b>{station}</b>.",
     point_custom: "Vị trí",
+    dest_hint: "Chọn điểm khởi hành để tính toán lộ trình xe đạp hoàn chỉnh.",
+    msg_enter_trip: "Vui lòng nhập điểm khởi hành và điểm đến.",
+    msg_enter_origin: "Vui lòng chọn điểm khởi hành.",
+    msg_enter_dest: "Vui lòng chọn điểm đến.",
     walk_leg_start: "Đi bộ đến trạm",
     walk_leg_end: "Đi bộ đến điểm đích",
     bike_leg: "Đi xe đạp",
@@ -1508,16 +1534,51 @@ const I18N = {
     basemap_label: "Kiểu bản đồ",
     opt_osm: "🗺️ OpenStreetMap (Chi tiết / Phóng to+)",
     opt_cyclosm: "🚲 CyclOSM (Làn xe đạp)",
-    opt_esri: "🏛️ Esri Canvas (Xám tối giản)"
+    opt_esri: "🏛️ Esri Canvas (Xám tối giản)",
+    docks_free: "{cap} chỗ trống",
+    bikes_available_count: "{count} xe khả dụng",
+    stat_walk: "{dist} m đi bộ ({min} phút)",
+    stat_walk_and_bike: "{dist} m đi bộ ({walkMin} phút) · {bikeMin} phút đạp xe",
+    minute_short: "{min} phút",
+    ac_station_sub: "{bikes} xe · {docks} chỗ trống",
+    my_location: "Vị trí của tôi",
+    geo_unsupported: "Trình duyệt không hỗ trợ định vị GPS.",
+    geo_error: "Không thể lấy vị trí của bạn: ",
+    title_geovelo: "Mở lộ trình xe đạp trên Geovelo",
+    title_gmaps: "Mở lộ trình xe đạp trên Google Maps"
   }
 };
 
-let currentLang = localStorage.getItem("docksure_lang") || (navigator.language && navigator.language.startsWith("vi") ? "vi" : (navigator.language && navigator.language.startsWith("en") ? "en" : "fr"));
+function detectBrowserLanguage() {
+  const list = [];
+  if (navigator.languages && navigator.languages.length) {
+    list.push(...navigator.languages);
+  }
+  if (navigator.language) list.push(navigator.language);
+  if (navigator.userLanguage) list.push(navigator.userLanguage);
+
+  const flat = list.map(l => String(l || "").toLowerCase().trim());
+  // Prioritize French if any French variant is in user preferences (fr, fr-FR, fr-CA...)
+  if (flat.some(l => l.startsWith("fr"))) return "fr";
+  // Prioritize Vietnamese if any Vietnamese variant is in preferences (vi, vi-VN...)
+  if (flat.some(l => l.startsWith("vi"))) return "vi";
+  // Default fallback
+  return "en";
+}
+
+// User-chosen manual override takes precedence; otherwise auto-detect from browser
+const userSelectedLang = localStorage.getItem("docksure_user_selected_lang");
+let currentLang = (userSelectedLang && ["en", "fr", "vi"].includes(userSelectedLang))
+  ? userSelectedLang
+  : detectBrowserLanguage();
 const t = key => I18N[currentLang]?.[key] ?? I18N["en"]?.[key] ?? key;
 
-function applyLanguage(lang) {
+function applyLanguage(lang, isUserAction = false) {
   currentLang = lang;
   localStorage.setItem("docksure_lang", lang);
+  if (isUserAction) {
+    localStorage.setItem("docksure_user_selected_lang", lang);
+  }
 
   document.querySelectorAll(".lang-pill").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.lang === lang);
@@ -1561,15 +1622,29 @@ function applyLanguage(lang) {
   if (lastTotalStations > 0) {
     document.getElementById("status-text").textContent = t("stations_live")
       .replace("{total}", lastTotalStations)
-      .replace("{safe}", lastSafeStations);
+      .replace("{low}", lastLowStations)
+      .replace("{med}", lastMedStations)
+      .replace("{high}", lastHighStations);
   }
+  document.documentElement.lang = lang;
+
+  // If "My location" was filled, update to translated string
+  const myLocList = [I18N.en.my_location, I18N.fr.my_location, I18N.vi.my_location];
+  if (inputFromEl && myLocList.includes(inputFromEl.value)) {
+    inputFromEl.value = t("my_location");
+  }
+
   if (hasActiveTrip) {
     calculateOptimalTrip();
+  } else if (destPoint) {
+    showDestinationOnly();
+  } else if (originPoint) {
+    showOriginOnly();
   }
 }
 
 document.querySelectorAll(".lang-pill").forEach(btn => {
-  btn.addEventListener("click", () => applyLanguage(btn.dataset.lang));
+  btn.addEventListener("click", () => applyLanguage(btn.dataset.lang, true));
 });
 
 // ==========================================
@@ -1705,7 +1780,9 @@ let currentMode = "BIKES";
 let fittedMap = false;
 let hasActiveTrip = false;
 let lastTotalStations = 0;
-let lastSafeStations = 0;
+let lastLowStations = 0;
+let lastMedStations = 0;
+let lastHighStations = 0;
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pct = p => p == null ? "–" : Math.round(p * 100) + "%";
@@ -1950,11 +2027,15 @@ async function loadStationsData() {
     }
 
     lastTotalStations = stations.length;
-    lastSafeStations = stations.filter(s => (s.risk || "") === "LOW").length;
+    lastLowStations = stations.filter(s => (s.risk || "") === "LOW").length;
+    lastMedStations = stations.filter(s => (s.risk || "") === "MEDIUM").length;
+    lastHighStations = stations.filter(s => (s.risk || "") === "HIGH").length;
 
     document.getElementById("status-text").textContent = t("stations_live")
       .replace("{total}", lastTotalStations)
-      .replace("{safe}", lastSafeStations);
+      .replace("{low}", lastLowStations)
+      .replace("{med}", lastMedStations)
+      .replace("{high}", lastHighStations);
     document.getElementById("last-update-time").textContent = new Date().toLocaleTimeString([], {hour: "2-digit", minute:"2-digit"});
   } catch (err) {
     document.getElementById("status-text").textContent = t("conn_error") + err.message;
@@ -2127,8 +2208,8 @@ function showDestinationOnly() {
             <span class="risk-badge ${riskClass}">${riskLabel} (${pct(s.etaRisk)})</span>
           </div>
           <div class="dock-card-stats">
-            <span class="dock-stat-avail"><b class="stat-highlight">${s.num_docks_available ?? s.current_docks_available ?? 0}</b><span class="stat-total"> / ${s.capacity ?? "?"} places libres</span></span>
-            <span class="stat-distance">${Math.round(s.walkDist)} m à pied (${walkMin} min)</span>
+            <span class="dock-stat-avail"><b class="stat-highlight">${s.num_docks_available ?? s.current_docks_available ?? 0}</b><span class="stat-total"> / ${t("docks_free").replace("{cap}", s.capacity ?? "?")}</span></span>
+            <span class="stat-distance">${t("stat_walk").replace("{dist}", Math.round(s.walkDist)).replace("{min}", walkMin)}</span>
           </div>
           ${(isSafest || isClosest) ? `
           <div class="dock-card-badges">
@@ -2237,7 +2318,7 @@ window.setDestCustomCoords = function(lat, lon) {
 // ==========================================
 document.getElementById("btn-locate-me").addEventListener("click", () => {
   if (!navigator.geolocation) {
-    alert("Geolocation is not supported by your browser.");
+    alert(t("geo_unsupported"));
     return;
   }
   const btn = document.getElementById("btn-locate-me");
@@ -2249,7 +2330,7 @@ document.getElementById("btn-locate-me").addEventListener("click", () => {
       const userCoords = [pos.coords.latitude, pos.coords.longitude];
       originPoint = userCoords;
       originStation = null;
-      document.getElementById("input-from").value = "My location";
+      document.getElementById("input-from").value = t("my_location");
 
       const withBikes = stations.filter(s => (s.num_vehicles_available ?? 0) > 0);
       if (withBikes.length > 0) {
@@ -2268,7 +2349,7 @@ document.getElementById("btn-locate-me").addEventListener("click", () => {
     },
     err => {
       btn.textContent = "📍";
-      alert("Could not get position: " + err.message);
+      alert(t("geo_error") + err.message);
     },
     { enableHighAccuracy: true, timeout: 8000 }
   );
@@ -2298,7 +2379,7 @@ function setupAutocomplete(inputId, dropdownId, onSelect) {
       for (const s of matchingStations) {
         items.push({
           title: s.name,
-          sub: `${s.num_vehicles_available ?? 0} bikes · ${s.num_docks_available ?? 0} docks`,
+          sub: t("ac_station_sub").replace("{bikes}", s.num_vehicles_available ?? 0).replace("{docks}", s.num_docks_available ?? 0),
           coords: [s.lat, s.lon],
           station: s
         });
@@ -2622,9 +2703,9 @@ async function calculateOptimalTrip() {
         <div class="route-dist">${(bikeDistanceM / 1000).toFixed(1)} km</div>
       </div>
       <div class="route-legs-breakdown">
-        ${walkOriginDistM > 30 ? `<span>${t("walk_leg_start")} : ${walkOriginMin} min (${Math.round(walkOriginDistM)} m)</span>` : ""}
-        <span>${t("bike_leg")} : ${bikeMin} min (${(bikeDistanceM / 1000).toFixed(1)} km)</span>
-        ${walkDestDistM > 30 ? `<span>${t("walk_leg_end")} : ${walkDestMin} min (${Math.round(walkDestDistM)} m)</span>` : ""}
+        ${walkOriginDistM > 30 ? `<span>${t("walk_leg_start")} : ${t("minute_short").replace("{min}", walkOriginMin)} (${Math.round(walkOriginDistM)} m)</span>` : ""}
+        <span>${t("bike_leg")} : ${t("minute_short").replace("{min}", bikeMin)} (${(bikeDistanceM / 1000).toFixed(1)} km)</span>
+        ${walkDestDistM > 30 ? `<span>${t("walk_leg_end")} : ${t("minute_short").replace("{min}", walkDestMin)} (${Math.round(walkDestDistM)} m)</span>` : ""}
       </div>
       <div class="route-summary-sub">
         ${t("route_arrival_prefix").replace("{time}", arrivalTime).replace("{station}", esc(selectedStation.name))}
@@ -2639,8 +2720,8 @@ async function calculateOptimalTrip() {
           <span style="color:var(--text-primary); font-weight:700;">${esc(departureStation.name)}</span>
         </div>
         <div style="text-align:right;">
-          <span style="color:var(--accent); font-weight:700;">${departureStation.num_vehicles_available ?? 0} vélos disponibles</span><br>
-          <small style="color:var(--text-muted);">${walkOriginMin} min à pied (${Math.round(walkOriginDistM)} m)</small>
+          <span style="color:var(--accent); font-weight:700;">${t("bikes_available_count").replace("{count}", departureStation.num_vehicles_available ?? 0)}</span><br>
+          <small style="color:var(--text-muted);">${t("stat_walk").replace("{dist}", Math.round(walkOriginDistM)).replace("{min}", walkOriginMin)}</small>
         </div>
       </div>
     ` : ""}
@@ -2678,8 +2759,8 @@ async function calculateOptimalTrip() {
               <span class="risk-badge ${riskClass}">${riskLabel} (${pct(s.etaRisk)})</span>
             </div>
             <div class="dock-card-stats">
-              <span class="dock-stat-avail"><b class="stat-highlight">${s.num_docks_available ?? s.current_docks_available ?? 0}</b><span class="stat-total"> / ${s.capacity ?? "?"} places libres</span></span>
-              <span class="stat-distance">${Math.round(s.walkDist)} m à pied (${walkMin} min) · ${s.bikeMinutesToArrival} min vélo</span>
+              <span class="dock-stat-avail"><b class="stat-highlight">${s.num_docks_available ?? s.current_docks_available ?? 0}</b><span class="stat-total"> / ${t("docks_free").replace("{cap}", s.capacity ?? "?")}</span></span>
+              <span class="stat-distance">${t("stat_walk_and_bike").replace("{dist}", Math.round(s.walkDist)).replace("{walkMin}", walkMin).replace("{bikeMin}", s.bikeMinutesToArrival)}</span>
             </div>
             ${(isSafest || isClosest) ? `
             <div class="dock-card-badges">
@@ -2697,7 +2778,7 @@ async function calculateOptimalTrip() {
         <span>${t("nav_title")}</span>
       </div>
       <div class="export-buttons">
-        <a href="${geoveloUrl}" target="_blank" rel="noopener noreferrer" class="btn-export" title="Itinéraire vélo dans Geovelo">
+        <a href="${geoveloUrl}" target="_blank" rel="noopener noreferrer" class="btn-export" title="${t('title_geovelo')}">
           <svg width="18" height="18" viewBox="0 0 269 269" fill="none">
             <rect width="269" height="269" rx="54" fill="#FFFFFF"/>
             <path d="M106.147 155.036C106.147 172.944 91.3393 187.461 73.0734 187.461C54.8074 187.461 40 172.944 40 155.036C40 137.128 54.8074 122.611 73.0734 122.611C91.3393 122.611 106.147 137.128 106.147 155.036Z" fill="#3DD693"/>
@@ -2706,7 +2787,7 @@ async function calculateOptimalTrip() {
           </svg>
           <span>Geovelo</span>
         </a>
-        <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" class="btn-export" title="Itinéraire vélo dans Google Maps">
+        <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" class="btn-export" title="${t('title_gmaps')}">
           <svg width="15" height="18" viewBox="0 0 135.5 194.2" fill="none">
             <g transform="translate(-583.2646,52.894413)">
               <path fill="#34A853" d="M620.6,91c6,7.5,12.1,16.9,15.3,22.6c3.9,7.4,5.5,12.4,8.4,21.3c1.7,4.9,3.3,6.4,6.7,6.4c3.7,0,5.4-2.5,6.7-6.4c2.7-8.4,4.8-14.8,8.1-20.9c6.5-11.7,14.7-22.1,22.7-32.1c2.2-2.8,16.2-19.3,22.5-32.4c0,0,7.7-14.3,7.7-34.3c0-18.7-7.6-31.7-7.6-31.7l-22,5.9l-13.4,35.2l-3.3,4.8l-0.7,0.9l-0.9,1.1l-1.5,1.8l-2.2,2.2l-11.9,9.7l-29.7,17.2L620.6,91z"/>
