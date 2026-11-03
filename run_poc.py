@@ -182,10 +182,7 @@ def refresh_gbfs():
         _state["last_updated"] = now_utc
 
     total = len(_state["stations_latest"])
-    high = sum(1 for s in _state["stations_latest"].values() if s["risk"] == "HIGH")
-    med = sum(1 for s in _state["stations_latest"].values() if s["risk"] == "MEDIUM")
-    low = sum(1 for s in _state["stations_latest"].values() if s["risk"] == "LOW")
-    log.info(f"Updated {total} stations: {low} Low | {med} Medium | {high} High Risk")
+    log.info(f"Updated {total} stations.")
 
 
 def ingestion_loop(interval_sec: int = 60):
