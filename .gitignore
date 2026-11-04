@@ -6,5 +6,4 @@ dist/
 .terraform/
 *.tfstate*
 config/aws.env
-
-
+response.json
