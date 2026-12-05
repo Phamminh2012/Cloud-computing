@@ -19,7 +19,7 @@ collector/ ─► S3 Bronze ─► processor/ (validate → features → XGBoost
 | `serving/` | API Lambda and map page. |
 | `iceberg-rest/` | Local Iceberg REST catalog for offline training (fixture image + Postgres driver). |
 | `config/` | Container env (`local.env`), SeaweedFS S3 identities. |
-| `infra/base` | All of AWS: S3, Glue DBs, DynamoDB, collector + processor + API Lambdas, scheduler, S3 trigger, DLQ, alarms, budget. |
+| `infra/base` | All of AWS: S3, DynamoDB, collector + processor + API Lambdas, scheduler, S3 trigger, DLQ, alarms, budget. |
 | `scripts/` | `package.sh` (deploy zips), `retrain_monthly.sh`. |
 | `scripts/check_gbfs.py` | Feed health check: prints every field of each feed, flags missing fields / staleness. |
 | `docker-compose.yml` | Local stack. |
@@ -84,7 +84,7 @@ collector/ ─► S3 Bronze ─► processor/ (validate → features → XGBoost
   - **Outputs:** writes `models/<version>/model.json` + `metadata.json`. The metadata records the version, training window, `training_dataset_snapshot_id`, feature version, hyperparameters, metrics, git commit and creation time.
   - **Promotion:** updates `models/production.json` **only if** XGBoost beats Logistic Regression on validation PR-AUC and reaches at least `MIN_PR_AUC`.
 - **`report.py`:** called at the end of `train.py`. Appends the run to `model_output/runs.csv` and writes the loss, PR, ROC and calibration plots and `history.png`. XGBoost also evaluates a 200k-row train sample each round, only so the loss curve can show train vs validation. Early stopping still watches the validation set. `MODEL_OUTPUT_DIR` changes the folder.
-- **`lakehouse.py`:** PyIceberg catalog. REST plus the local S3 store by default; `ICEBERG_CATALOG_TYPE=glue` on AWS.
+- **`lakehouse.py`:** PyIceberg catalog. REST catalog on the local S3 store.
 
 ## 5. Serving: `serving/`
 
@@ -103,7 +103,7 @@ collector/ ─► S3 Bronze ─► processor/ (validate → features → XGBoost
 
 - **`docker-compose.yml`:** local stack: SeaweedFS (S3), `catalog-db` + `iceberg-rest` (offline training only), DynamoDB Local, `collector`, `processor`, `api`. Init jobs create the bucket and the table. SeaweedFS also serves a no-auth file browser on `127.0.0.1:8888`; never expose it.
 - **`infra/base/main.tf`** (the only stack):
-  - S3 bucket (public access blocked; Bronze to Infrequent Access after 30 days, quarantine expires after 30), Glue databases (offline training), DynamoDB on-demand.
+  - S3 bucket (public access blocked; Bronze to Infrequent Access after 30 days, quarantine expires after 30), DynamoDB on-demand.
   - Collector Lambda driven by 2 EventBridge schedules (`collect_enabled=false` pauses them).
   - Processor Lambda (512 MB, 120 s, concurrency 1) triggered by S3, with an SQS DLQ.
   - API Lambda with a public read-only Function URL.
@@ -119,5 +119,5 @@ collector/ ─► S3 Bronze ─► processor/ (validate → features → XGBoost
 - **One processor at a time:** concurrency 1 plus one state object. At ~466 stations this is far below any limit; many cities would need one state object per system or a per-station store.
 - **Gaps:** after an outage the history still holds the last value from before it (step function), so the first scores after a gap use stale lags. Warm-up lookback is `PROCESSOR_LOOKBACK_MINUTES`.
 - **One system per deployment:** env vars select a single system.
-- **Offline training still needs Docker** (Iceberg REST + Postgres + SeaweedFS). `ml.build_dataset --source silver` reads a `silver.station_observations` table that nothing writes any more; retrain from history or point it at Bronze before using it.
+- **Offline training still needs Docker** (Iceberg REST + Postgres + SeaweedFS).
 - **Labels:** with ~12-minute archive spacing, a label is the as-of value up to 12 minutes before t + 20 min.

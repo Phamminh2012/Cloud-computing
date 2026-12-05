@@ -13,7 +13,6 @@ This directory contains the complete technical documentation, architecture speci
 | **[ui_ux_improvements.md](ui_ux_improvements.md)** | **UI/UX Audit & Product Evolution:** Analysis of departure vs. arrival workflows, dynamic ETA horizons, and navigation handoff. | Product / Frontend Engineers |
 | **[roadmap.md](roadmap.md)** | **Implementation Roadmap & Work Breakdown:** Delivery phases and the 3 work areas. | Project Management & Team |
 | **[code_track.md](code_track.md)** | **Code Track & Component Deep Dive:** Detailed file-by-file technical documentation of the ingestion, processor, features, and model CLI. | Technical Evaluation |
-| **[minh_notes.md](minh_notes.md)** | **Developer Notes (Minh):** Architecture summary and validation rules notes. | Internal Team |
 | **[legacy_architecture.md](legacy_architecture.md)** | **Legacy Architecture Reference:** Full technical documentation of the initial Flink/Kafka/Iceberg prototype (v1.0). | Reference & Data Lineage |
 
 ---

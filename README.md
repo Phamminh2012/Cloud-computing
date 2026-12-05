@@ -125,7 +125,7 @@ It starts a throwaway SeaweedFS + Iceberg stack (compose project `velov-repro`, 
 
 ## 6. Deploy to AWS
 
-One Terraform stack ([`infra/base/main.tf`](infra/base/main.tf), 35 resources) creates everything: the S3 bucket, the DynamoDB table, the three Lambdas, the two schedules, the public Function URL, the dead-letter queue, the alarms and the budget alert.
+One Terraform stack ([`infra/base/main.tf`](infra/base/main.tf), 32 resources) creates everything: the S3 bucket, the DynamoDB table, the three Lambdas, the two schedules, the public Function URL, the dead-letter queue, the alarms and the budget alert.
 
 **Requirements:** an AWS account, AWS CLI v2 with working credentials, Terraform (tested with 1.9), Python with `pip`, and `zip`.
 
@@ -235,3 +235,23 @@ The full engineering and academic documentation is organized in [`docs/`](docs/)
 ├── run_poc.py            <- Standalone local PoC runner (Zero-Docker, Zero-Cloud)
 └── requirements.txt      <- Minimal Python dependencies
 ```
+
+---
+
+## 10. Use of AI Tools
+
+We used AI coding assistants (mainly Claude) during this project. We prefer to say clearly what they did and what we did.
+
+**What the AI tools were used for**
+* **Code:** writing and refactoring parts of the code from our specifications, and adapting it when we moved from the Kafka/Flink prototype to the serverless version.
+* **Review before deployment:** comparing the code, the Terraform stack and the documentation, and listing what did not match. The proposed fixes were read, tested and then deployed by us.
+* **Documentation:** checking the technical statements and figures against the code, and help with the English wording.
+
+**What the members of the group did**
+* Choosing the topic, the data source and the target (a full station 20 minutes ahead).
+* The architecture decisions, including the move from an always-on cluster to S3-triggered Lambdas, and the cost analysis behind it.
+* Training and evaluating the model, and choosing what to keep.
+* Creating the AWS accounts, deploying the stack, and checking on the real deployment that each part works.
+* Deciding, for each suggestion of a tool, to keep it or not.
+
+The AI tools were a help, but the choices and the final work are ours. Each member is responsible for their part and is able to explain it.
