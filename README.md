@@ -1,9 +1,9 @@
 # DockSure 🚲
 
 > **A Real-Time Serverless MLOps Pipeline for Urban Bike-Share Dock Forecasting**  
-> *100% Cloud-Native, Event-Driven Serverless Architecture, AWS Free-Tier Optimized (~$0–$2/month).*
+> *100% Cloud-Native, Event-Driven Serverless Architecture, no always-on server (~$1–2/month).*
 
-[![AWS Free Tier](https://img.shields.io/badge/AWS_Free_Tier-100%25_Optimized-success?logo=amazon-aws)](docs/technical_spec.md)
+[![AWS cost](https://img.shields.io/badge/AWS_cost-~%241--2%2Fmonth-success?logo=amazon-aws)](docs/technical_spec.md)
 [![Architecture](https://img.shields.io/badge/Architecture-Serverless_Event--Driven-blue?logo=serverless)](docs/adr_001_serverless_migration.md)
 [![Target City](https://img.shields.io/badge/City-Lyon_(V%C3%A9lo'v)-orange)](https://api.cyclocity.fr/contracts/lyon/gbfs/v3/gbfs.json)
 [![Model](https://img.shields.io/badge/Model-XGBoost_(PR--AUC_0.847)-success?logo=scikit-learn)](config/model.json)
@@ -43,7 +43,7 @@ GBFS Feed ──► Collector Lambda (1/min) ──► Bronze Data Lake (S3 raw 
 2. **Stateful Feature Extraction:** Station history is maintained in an S3 state object (`state/processor/<system>.json.gz`), providing historical lags (15m, 30m) without database overhead.
 3. **Write Throttling:** DynamoDB updates are emitted only when dock counts change, operational status flips, or predicted probability moves by $\ge 2\%$.
 4. **Resilience & Quarantine:** Malformed records route to `quarantine/` in S3; processing failures route to an SQS Dead-Letter Queue (DLQ).
-5. **FinOps & Cost:** Total monthly AWS cost is **~$0 to $2/month** (strictly S3 PUT requests and Lambda invocations; zero EC2). Pausing collection (`-var collect_enabled=false`) drops cost to **$0.00**.
+5. **FinOps & Cost:** Estimated AWS cost is **~$1–2/month** (mostly S3 PUT requests and DynamoDB writes; zero EC2). Pausing collection (`-var collect_enabled=false`) stops every Lambda run and brings it to about **$0**.
 
 ---
 
@@ -64,7 +64,7 @@ The production model is **pretrained on ~13 months of Lyon history** (12-minute 
 ## 4. Quickstart: Run Locally
 
 ### Option A: Standalone Instant PoC (Zero Docker, Zero AWS)
-You can run the full interactive pipeline locally in **5 seconds** without Docker:
+You can run the interactive map on live Lyon data in **5 seconds** without Docker. This PoC replaces the XGBoost model with a simple heuristic (`predict_saturation_probability` in `run_poc.py`); the real model runs in Option B and on AWS:
 
 ```bash
 python3 -m venv venv && source venv/bin/activate
@@ -110,7 +110,7 @@ python -m ml.cli config                      # display active hyperparameter con
 
 ## 6. Deploy to AWS
 
-Deploy the entire stack with a single Terraform command:
+Deploy the entire stack with a single Terraform command (default region: `eu-west-3`, Paris, close to the Lyon feed; override with `-var region=...`):
 
 ```bash
 # 1. Package Lambda deployment bundles
@@ -122,12 +122,20 @@ terraform init
 terraform apply -var alert_email=you@example.com
 # Outputs: bucket name and public map_url
 
-# 3. Copy trained model to S3
-aws s3 cp ./dist/models s3://<bucket>/models --recursive
+# 3. Copy the trained model from the local stack (Option B, after `ml.cli retrain`) to the AWS bucket
+AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local \
+  aws s3 cp s3://lakehouse/models ./models --recursive --endpoint-url http://localhost:9000
+aws s3 cp ./models s3://<bucket>/models --recursive
+# The processor needs models/production.json and models/<version>/model.json.
 
-# Pause collection between demos to keep costs at $0.00:
+# Pause collection between demos (about $0):
 terraform apply -var alert_email=you@example.com -var collect_enabled=false
 ```
+
+Notes:
+* The map shows predictions about one hour after the first deployment: the processor needs 60 minutes of snapshots for its window features.
+* If `terraform apply` fails on the processor's reserved concurrency (new accounts with a concurrency quota of 10), add `-var processor_reserved_concurrency=-1`.
+* Tests run as plain modules, for example `python -m processor.test_processor`.
 
 ---
 
@@ -137,10 +145,11 @@ The full engineering and academic documentation is organized in [`docs/`](docs/)
 
 | Document | Description |
 |---|---|
-| **[docs/technical_spec.md](docs/technical_spec.md)** | **Technical Specifications (Cahier des Charges):** Schemas, data contracts, DynamoDB design, and API endpoints. |
-| **[docs/adr_001_serverless_migration.md](docs/adr_001_serverless_migration.md)** | **Architecture Decision Record (ADR):** Detailed trade-off analysis justifying the pivot from Kafka/Flink to Serverless. |
+| **[docs/technical_spec.md](docs/technical_spec.md)** | **Technical Specification:** Architecture, AWS services and cost, data contracts, DynamoDB design, API endpoints and model features. |
+| **[docs/adr_001_serverless_migration.md](docs/adr_001_serverless_migration.md)** | **Architecture Decision Record (ADR):** Trade-off analysis justifying the move from Kafka/Flink to S3-triggered Lambdas. |
 | **[docs/ui_ux_improvements.md](docs/ui_ux_improvements.md)** | **UI/UX Audit & Product Evolution:** Analysis of departure vs. arrival workflows, dynamic ETA horizons, and navigation handoff. |
-| **[docs/roadmap.md](docs/roadmap.md)** | **Delivery Roadmap & Work Breakdown:** 5 project phases and balanced 3-member role allocation. |
+| **[docs/roadmap.md](docs/roadmap.md)** | **Delivery Roadmap & Work Breakdown:** 5 project phases and the 3 work areas. |
+| **[docs/code_track.md](docs/code_track.md)** | **Code Track:** File-by-file walkthrough of ingestion, processor, features and the model CLI, in data-flow order. |
 | **[docs/legacy_architecture.md](docs/legacy_architecture.md)** | **Legacy Architecture Reference:** Full technical documentation of the initial Flink/Kafka/Iceberg prototype (v1.0). |
 
 ---

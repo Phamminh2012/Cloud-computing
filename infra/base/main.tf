@@ -1,5 +1,5 @@
 # Always-on, near-free AWS resources: Bronze collection, S3-triggered processor (validate + features + XGBoost),
-# Glue catalog (offline training), online store, API. Cost: ~$1-2/month. No Kafka, Flink or EC2.
+# Glue catalog (offline training), online store, API. Estimated cost: ~$1-2/month. No Kafka, Flink or EC2.
 terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.28" }

@@ -1,57 +1,63 @@
 # ARCHITECTURE DECISION RECORD (ADR)
 
 **Project:** DockSure (Urban Bike-Share Dock Availability Predictor)  
-**Status:** Approved / In Progress  
-**Context:** Academic Capstone / Cloud Computing Mini-Project (CO3141)  
+**Status:** Accepted and implemented (`infra/base/main.tf`)  
+**Context:** Cloud Computing project (CO3141)  
 
 ---
 
-## ADR 01: Migration from Lakehouse (Kafka/Flink/Iceberg) to Serverless Event-Driven (SQS/Lambda/DynamoDB)
+## ADR 01: Migration from Lakehouse (Kafka/Flink/Iceberg) to Serverless Event-Driven (S3/Lambda/DynamoDB)
 
 ### 1. Context & Problem Statement
-The initial prototype (v1.0) implemented an enterprise-scale Medallion Lakehouse architecture featuring:
+The initial prototype (v1.0, see [legacy_architecture.md](legacy_architecture.md)) implemented a Medallion Lakehouse architecture:
 * Apache Kafka (3 partitions) + Confluent Schema Registry
 * Apache Flink 1.20 with PyFlink KeyedProcessFunctions
 * Apache Iceberg tables backed by a PostgreSQL catalog and SeaweedFS/S3
 * 11 concurrent Docker containers locally (~8–10 GB RAM)
 * An AWS deployment requiring an EC2 `t4g.large` instance (~$58–$70/month)
 
-While technically sound for large-scale enterprise scenarios, this setup presents critical blockers for a university project:
-1. **Financial Risk:** Exceeds AWS Free Tier; risks significant billing on student credit cards.
-2. **Operational Fragility:** High resource consumption freezes modest student laptops.
-3. **Overkill for Workload:** Lyon's Vélo'v network publishes ~466 station records once per minute (~8 events/sec), which does not justify a distributed stream-processing cluster.
+This is sound at enterprise scale but a poor fit for this project:
+1. **Cost:** a permanently running EC2 instance, billed whether or not anyone uses the map.
+2. **Operational weight:** the local stack freezes a modest laptop.
+3. **Oversized for the workload:** the Vélo'v feed is one snapshot of ~466 stations per minute. That is one small file per minute, not a stream that needs a distributed processing cluster.
 
 ---
 
 ### 2. Decision
-We pivot the operational runtime to a **100% Serverless, Event-Driven Architecture**:
-1. **Event Streaming:** Replace Kafka/Flink with an **Amazon SQS FIFO Queue** triggered by a lightweight **Collector Lambda**.
-2. **Storage:** Replace Apache Iceberg with a direct **Amazon S3 Data Lake** (partitioned compressed JSON) for raw history.
-3. **ML Inference:** Replace the long-running worker container with an **Inference Lambda (XGBoost)** consuming SQS batches.
-4. **Serving:** Retain **DynamoDB On-Demand** and **Lambda Function URLs** for sub-10ms state retrieval and $0.00 idle cost.
-5. **Preserved Assets:** Retain the trained XGBoost model (0.847 PR-AUC), feature mathematical definitions, and the Leaflet web UI.
+The runtime becomes a **serverless, event-driven pipeline** in which S3 itself is the event source:
+
+1. **Ingestion:** a **Collector Lambda**, triggered every minute by EventBridge Scheduler, archives the raw GBFS snapshot unchanged to S3 (Bronze, gzip JSON).
+2. **Stream processing:** the S3 `ObjectCreated` event wakes a **Processor Lambda** that validates the snapshot, computes the 18 features and scores them with XGBoost. It replaces Kafka, both Flink jobs and the prediction worker.
+3. **State:** the per-station dock history lives in one S3 object (`state/processor/<system>.json.gz`). The processor reads its position from that state, not from the event, so a lost or duplicated event only delays an update.
+4. **Serving:** predictions go to **DynamoDB on-demand** (`station_latest`); an **API Lambda behind a Function URL** serves the JSON API and the map page.
+5. **Kept as-is:** the trained XGBoost model (PR-AUC 0.847), the feature definitions (`features/station_features.py`, shared by training and serving) and the Leaflet map.
+
+A queue between collector and processor (SQS FIFO fan-out, one message per station) was considered and rejected: at one snapshot per minute it adds ~466 messages per minute and a second delivery path to reason about, while the S3 notification already provides the trigger and Bronze already provides the replayable log.
 
 ---
 
 ### 3. Comparison & Trade-Off Matrix
 
-| Evaluation Criteria | Legacy Lakehouse (v1.0) | Target Serverless (v2.0) | Rationale |
+| Evaluation Criteria | Legacy Lakehouse (v1.0) | Serverless (v2.0, implemented) | Rationale |
 |---|---|---|---|
-| **Monthly AWS Cost** | ~$60.00 – $80.00 | **$0.00 (100% Free Tier)** | Eliminates billable EC2 and provisioned instances. |
-| **Local Dependencies** | 11 Docker containers (~8GB RAM) | **Zero Docker** (pure Python virtualenv) | Runs instantly on any laptop without freezing. |
-| **Stream Ingestion** | Kafka broker + Schema Registry | **Amazon SQS FIFO Queue** | Native AWS managed event buffer, 1M free requests/mo. |
-| **Stream Processing** | Apache Flink JobManager + TaskManager | **AWS Lambda Event Source Mapping** | Auto-scales to zero, micro-batches of 50 stations. |
-| **Model Inference** | Continuous EC2 Python worker loop | **Lambda in-memory XGBoost** | Inference takes < 15ms per batch; no idle costs. |
-| **Cold Analytics** | Apache Iceberg + Glue Catalog | **Amazon S3 Hive-style paths** | Simple, human-readable, zero JDBC/catalog lockups. |
-| **Failure Recovery** | Flink checkpoints / savepoints | **SQS Dead Letter Queue (DLQ)** | Automated retry and quarantine out of the box. |
+| **Monthly AWS cost** | ~$60–$80 | **~$1–2 (estimate)** | No EC2. Mostly S3 PUT requests and DynamoDB writes; ~$0 with collection paused. |
+| **Event transport** | Kafka broker + Schema Registry | **S3 `ObjectCreated` notification** | The raw file is the event; nothing to operate. |
+| **Stream processing** | Flink JobManager + TaskManager | **Processor Lambda** (reserved concurrency 1) | One snapshot per minute, handled in order. |
+| **Processing state** | Flink keyed state + checkpoints | **One gzip JSON object in S3** | Small: 60 minutes of history per station. |
+| **Model inference** | Long-running worker container | **XGBoost inside the Processor Lambda** | Model loaded once per container from `models/production.json`. |
+| **Cold storage** | Iceberg + catalog | **S3 Hive-style paths** (`dt=/hour=`) | Human-readable; a lifecycle rule moves Bronze to Infrequent Access after 30 days. |
+| **Failure handling** | Flink restarts / savepoints | **2 async retries, then SQS dead-letter queue**; bad rows to `quarantine/` | Replay = delete the state object. |
+| **Local development** | 11 containers | `run_poc.py` (no Docker) or a small docker-compose stack | The offline training path still uses Iceberg locally. |
 
 ---
 
 ### 4. Consequences
-* **Positive:**
-  * Zero financial risk for team members.
-  * Rapid deployment via Terraform (< 2 minutes).
-  * Highly defendable academic justification: demonstrates mastery of Serverless Event-Driven design and FinOps.
-* **Negative / Mitigations:**
-  * Lambda cold starts (~500ms): Mitigated by keeping package size < 50MB and utilizing Lambda memory tuning.
-  * Complex multi-hour tumbling windows are harder in pure Lambda: Mitigated by utilizing DynamoDB historical state lookups for lag features.
+* **Positive**
+  * No always-on compute: cost follows usage and collection can be paused with one variable.
+  * The whole stack is one Terraform file and deploys with one `terraform apply`.
+  * Bronze is an immutable, replayable history, usable later for retraining.
+* **Negative / mitigations**
+  * **Strict ordering depends on reserved concurrency 1.** Some new AWS accounts cannot reserve concurrency; `processor_reserved_concurrency = -1` removes it, at the cost of a small risk of two runs overlapping.
+  * **Package size:** the processor bundle (xgboost, numpy, scipy) is ~47 MB zipped and ~214 MB unzipped, under the 250 MB Lambda limit but with little margin. A container image is the fallback.
+  * **Cold starts:** loading XGBoost and the model makes the first processor run slower. Riders are not affected, because the API Lambda only reads DynamoDB.
+  * **Short feature windows only:** the state object keeps 60 minutes of history per station. Longer windows would need a different state store.

@@ -1,6 +1,6 @@
 # Code Track
 
-How each part works, in data-flow order. How to run is in [README.md](README.md).
+How each part works, in data-flow order. How to run is in [README.md](../README.md).
 
 ```
 collector/ ─► S3 Bronze ─► processor/ (validate → features → XGBoost) ─► DynamoDB ─► serving/api + map
