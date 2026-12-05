@@ -8,6 +8,10 @@
 [![Target City](https://img.shields.io/badge/City-Lyon_(V%C3%A9lo'v)-orange)](https://api.cyclocity.fr/contracts/lyon/gbfs/v3/gbfs.json)
 [![Model](https://img.shields.io/badge/Model-XGBoost_(PR--AUC_0.847)-success?logo=scikit-learn)](config/model.json)
 
+**Live demo:** <https://wxaikm4fnmut7slxdfujveurom0srgap.lambda-url.eu-north-1.on.aws/> (the stack described below, deployed on AWS and refreshed every minute; online until the course grading is over).
+
+**Course:** CO3141 Cloud Computing, HCMUT, semester 261. **Team:** Phạm Quang Minh, Phan Quý Khang, Pierre Louis Morel.
+
 ---
 
 ## 1. The Problem
@@ -121,36 +125,84 @@ It starts a throwaway SeaweedFS + Iceberg stack (compose project `velov-repro`, 
 
 ## 6. Deploy to AWS
 
-Deploy the entire stack with a single Terraform command (default region: `eu-west-3`, Paris, close to the Lyon feed; override with `-var region=...`):
+One Terraform stack ([`infra/base/main.tf`](infra/base/main.tf), 35 resources) creates everything: the S3 bucket, the DynamoDB table, the three Lambdas, the two schedules, the public Function URL, the dead-letter queue, the alarms and the budget alert.
+
+**Requirements:** an AWS account, AWS CLI v2 with working credentials, Terraform (tested with 1.9), Python with `pip`, and `zip`.
 
 ```bash
-# 1. Package Lambda deployment bundles
-scripts/package.sh                           # dist/lambda.zip (collector, API) + dist/processor.zip (XGBoost)
+# 1. Build the two Lambda packages
+scripts/package.sh                 # dist/lambda.zip (collector, API) + dist/processor.zip (processor + XGBoost)
 
-# 2. Deploy Infrastructure
+# 2. Create the infrastructure (about 2 minutes)
 cd infra/base
 terraform init
 terraform apply -var alert_email=you@example.com
-# Outputs: bucket name and public map_url
+# Outputs: bucket (the S3 bucket name) and map_url (the public map)
 
-# 3. Copy the trained model from the local stack (Option B, after `ml.cli retrain`) to the AWS bucket
+# 3. Upload the trained model (the published model is versioned in this repository)
+cd ../..
+aws s3 cp tests/fixtures/models s3://<bucket>/models --recursive
+```
+
+Then confirm the subscription e-mail sent by AWS (otherwise no alert is delivered) and open `map_url`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `region` | `eu-west-3` | AWS region. Paris is the closest to the Lyon feed. |
+| `alert_email` | (required) | Receives the error alarms and the budget alert. |
+| `collect_enabled` | `true` | `false` disables the schedules: no Lambda runs, cost about $0. |
+| `processor_reserved_concurrency` | `1` | Set to `-1` on accounts whose Lambda concurrency quota is 10 (new accounts), which cannot reserve concurrency. |
+| `monthly_budget_usd` | `10` | An e-mail is sent when the forecast spend passes 80% of this amount. |
+
+**Our deployment** runs in `eu-north-1` (Stockholm), the only region our AWS account allows, with:
+```bash
+terraform apply -var region=eu-north-1 -var alert_email=... -var processor_reserved_concurrency=-1
+```
+
+**What to expect after `apply`:**
+* Within a minute, the collector writes its first snapshot under `bronze/gbfs/station_status/`, which triggers the processor.
+* The processor needs the model: run step 3 right after `apply`. Until then its runs fail and land in the dead-letter queue; it catches up on the next snapshot once the model is there.
+* The map shows every station with a prediction from the first processed snapshot. The lag and 60-minute window features are complete after one hour of collection, so predictions are at full quality from then on.
+
+**Check the deployment:**
+```bash
+aws s3 ls s3://<bucket>/bronze/gbfs/station_status/ --recursive | tail -3   # one new object per minute
+aws logs tail /aws/lambda/gbfs-lakehouse-processor --since 10m              # "snapshot processed", scored: ~467
+aws dynamodb scan --table-name station_latest --select COUNT                # one item per station
+curl -s <map_url>stations | head -c 300                                     # JSON with risk levels
+```
+
+**Stop or remove:**
+```bash
+terraform apply -var alert_email=you@example.com -var collect_enabled=false   # pause (about $0)
+aws s3 rm s3://<bucket> --recursive && terraform destroy -var alert_email=you@example.com   # remove everything
+```
+
+To deploy a model you retrained yourself (Option B), copy it from the local store instead of `tests/fixtures/models`:
+```bash
 AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local \
   aws s3 cp s3://lakehouse/models ./models --recursive --endpoint-url http://localhost:9000
 aws s3 cp ./models s3://<bucket>/models --recursive
-# The processor needs models/production.json and models/<version>/model.json.
-
-# Pause collection between demos (about $0):
-terraform apply -var alert_email=you@example.com -var collect_enabled=false
 ```
-
-Notes:
-* The map shows predictions about one hour after the first deployment: the processor needs 60 minutes of snapshots for its window features.
-* If `terraform apply` fails on the processor's reserved concurrency (new accounts with a concurrency quota of 10), add `-var processor_reserved_concurrency=-1`.
-* Tests run as plain modules, for example `python -m processor.test_processor`.
+The processor needs `models/production.json` and `models/<version>/model.json`. `scripts/build_processor.sh` builds the same `processor.zip` inside the official Lambda image (needs Docker, byte-for-byte reproducible), and `scripts/test_processor_local.py` runs that package offline on a real snapshot.
 
 ---
 
-## 7. Project Documentation (`docs/`)
+## 7. Tests
+
+Tests are plain modules, without a test runner:
+```bash
+python -m collector.test_collector
+python -m processor.test_normalize
+python -m processor.test_processor
+python -m features.test_station_features
+python -m ml.test_config
+```
+The other `ml/test_*` modules also need the training dependencies (`pip install -r requirements-ml.txt`).
+
+---
+
+## 8. Project Documentation (`docs/`)
 
 The full engineering and academic documentation is organized in [`docs/`](docs/):
 
@@ -165,7 +217,7 @@ The full engineering and academic documentation is organized in [`docs/`](docs/)
 
 ---
 
-## 8. Repository Structure
+## 9. Repository Structure
 
 ```text
 .
@@ -176,6 +228,9 @@ The full engineering and academic documentation is organized in [`docs/`](docs/)
 ├── ml/                   <- Offline dataset building, XGBoost training CLI, and reporting
 ├── serving/              <- Interactive Leaflet Web GIS (map.html) and Serverless API handler
 ├── infra/base/           <- 100% Serverless Terraform IaC (S3, Lambdas, DynamoDB, SQS DLQ)
+├── scripts/              <- Packaging, reproducible training and offline processor test
+├── tests/fixtures/       <- Published model and one real snapshot, used by tests and deployment
+├── model_output/         <- Evaluation curves and metadata of the published model
 ├── config/               <- Model hyperparameters (config/model.json) & environment files
 ├── run_poc.py            <- Standalone local PoC runner (Zero-Docker, Zero-Cloud)
 └── requirements.txt      <- Minimal Python dependencies

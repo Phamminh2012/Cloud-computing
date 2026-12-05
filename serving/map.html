@@ -1562,12 +1562,11 @@ function detectBrowserLanguage() {
   if (navigator.language) list.push(navigator.language);
   if (navigator.userLanguage) list.push(navigator.userLanguage);
 
-  const flat = list.map(l => String(l || "").toLowerCase().trim());
-  // Prioritize French if any French variant is in user preferences (fr, fr-FR, fr-CA...)
-  if (flat.some(l => l.startsWith("fr"))) return "fr";
-  // Prioritize Vietnamese if any Vietnamese variant is in preferences (vi, vi-VN...)
-  if (flat.some(l => l.startsWith("vi"))) return "vi";
-  // Default fallback
+  // First supported language wins, in the browser's own order of preference
+  for (const entry of list) {
+    const code = String(entry || "").toLowerCase().trim().slice(0, 2);
+    if (["en", "fr", "vi"].includes(code)) return code;
+  }
   return "en";
 }
 
