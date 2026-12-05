@@ -8,7 +8,9 @@ Run: python -m ml.history --months 2025-10:2026-09     (imports into Bronze)
      python -m ml.history --months 2025-09:latest       (up to the last completed month; a month is published after it ends)
 """
 import argparse
+import hashlib
 import io
+import json
 import os
 import urllib.error
 import urllib.request
@@ -17,11 +19,14 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from collector.collector import BRONZE_BUCKET, SYSTEM_ID, TIMEZONE, s3_client
+from ml.config import CONFIG_PATH
 
 HISTORY_URL = os.environ.get(
     "HISTORY_URL", "https://storage.googleapis.com/bike-sharing-history/{city}/{provider}/{year}/{month}.parquet")
 HISTORY_CITY = os.environ.get("HISTORY_CITY", "lyon")
 HISTORY_PROVIDER = os.environ.get("HISTORY_PROVIDER", "jcdecaux")
+# Expected sha256 per month ("lyon/jcdecaux/2025/Sep"): the archive can republish a month with other bytes.
+SHA256_PATH = CONFIG_PATH.parent / "history_sha256.json"
 MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
@@ -45,6 +50,24 @@ def bronze_key(year: int, month: int) -> str:
     return f"bronze/external/bike-sharing-history/{HISTORY_CITY}/{HISTORY_PROVIDER}/{year}/{MONTH_NAMES[month - 1]}.parquet"
 
 
+def month_id(year: int, month: int) -> str:
+    return f"{HISTORY_CITY}/{HISTORY_PROVIDER}/{year}/{MONTH_NAMES[month - 1]}"
+
+
+def check_sha256(year: int, month: int, body: bytes) -> None:
+    """Fail if a pinned month's bytes changed (HISTORY_ALLOW_CHANGED=1 turns that into a warning). Unpinned months pass."""
+    digest = hashlib.sha256(body).hexdigest()
+    expected = json.loads(SHA256_PATH.read_text()).get(month_id(year, month))
+    if expected is None or expected == digest:
+        print(f"sha256 {month_id(year, month)} {digest}{' (pinned)' if expected else ''}")
+        return
+    message = (f"{month_id(year, month)}: sha256 {digest} != pinned {expected} in {SHA256_PATH.name}. "
+               "The archive republished this month, so a model trained on it will not match the published one.")
+    if os.environ.get("HISTORY_ALLOW_CHANGED") != "1":
+        raise SystemExit(message + " HISTORY_ALLOW_CHANGED=1 continues anyway.")
+    print("WARNING: " + message)
+
+
 def existing_keys(s3) -> set:
     return {o["Key"] for o in s3.list_objects_v2(
         Bucket=BRONZE_BUCKET, Prefix=f"bronze/external/bike-sharing-history/{HISTORY_CITY}/").get("Contents", [])}
@@ -66,12 +89,14 @@ def import_months(months: list, s3) -> None:
         url = HISTORY_URL.format(city=HISTORY_CITY, provider=HISTORY_PROVIDER, year=year, month=MONTH_NAMES[month - 1])
         try:
             with urllib.request.urlopen(url, timeout=120) as resp:
-                s3.put_object(Bucket=BRONZE_BUCKET, Key=key, Body=resp.read())
+                body = resp.read()
         except urllib.error.HTTPError as err:
             if err.code != 404:
                 raise
             print(f"not published yet, skipped: {url}")  # the archive publishes a month after it ends
             continue
+        check_sha256(year, month, body)
+        s3.put_object(Bucket=BRONZE_BUCKET, Key=key, Body=body)
         print(f"imported {url} -> s3://{BRONZE_BUCKET}/{key}")
 
 
@@ -105,8 +130,11 @@ def load_observations(months: list, s3) -> pd.DataFrame:
     if not months:
         raise SystemExit("no history months in Bronze: run python -m ml.history first")
     print(f"history months: {months[0]} .. {months[-1]} ({len(months)})")
-    frames = [pd.read_parquet(io.BytesIO(s3.get_object(Bucket=BRONZE_BUCKET, Key=bronze_key(y, m))["Body"].read()))
-              for y, m in months]
+    frames = []
+    for y, m in months:
+        body = s3.get_object(Bucket=BRONZE_BUCKET, Key=bronze_key(y, m))["Body"].read()
+        check_sha256(y, m, body)  # also catches a Bronze copy imported before the pin
+        frames.append(pd.read_parquet(io.BytesIO(body)))
     return normalize(pd.concat(frames, ignore_index=True))
 
 
