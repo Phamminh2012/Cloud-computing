@@ -106,6 +106,17 @@ python -m ml.cli config                      # display active hyperparameter con
 * **Configuration:** [`config/model.json`](config/model.json) defines XGBoost hyperparameters (depth 6, eta 0.1, logloss early stopping), chronological train/val/test splits, and automated promotion thresholds (`min_pr_auc: 0.3`).
 * **Evaluation Artifacts:** Each run saves ROC, PR, calibration, and training curves into `model_output/<version>/`, logging metrics to `model_output/metrics.jsonl`.
 
+### Reproduce the published model
+
+From a clean clone (needs Docker, Python 3.14 and internet):
+```bash
+scripts/reproduce_training.sh
+```
+It starts a throwaway SeaweedFS + Iceberg stack (compose project `velov-repro`, ports 19000/18181, removed at the end), installs the exact training environment from `requirements-ml.lock` into `.repro/venv`, imports the months 2025-09..2026-09, rebuilds the dataset, trains, and prints the metrics next to [`xgb-20261014152311`](model_output/xgb-20261014152311/metadata.json). It exits non-zero if test PR-AUC differs by more than 0.001.
+
+* **Data:** each history month is checked against [`config/history_sha256.json`](config/history_sha256.json); if the archive republishes a pinned month, `ml.history` stops (`HISTORY_ALLOW_CHANGED=1` downgrades that to a warning).
+* **Seed:** `xgboost.seed` (0) in `config/model.json`, also used for the train-curve sample. `tree_method: hist` is multithreaded; float sums can differ in the last bits across CPUs or thread counts. To rule that out, add `"nthread": 1` to `xgboost.params` (slower).
+
 ---
 
 ## 6. Deploy to AWS

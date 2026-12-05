@@ -1,0 +1,16 @@
+{
+  "_comment": "sha256 of the bike-sharing-history months behind model xgb-20261014152311 (lyon/jcdecaux). ml.history fails on a mismatch; add a month here to pin it.",
+  "lyon/jcdecaux/2025/Sep": "596414d83903f54c397936eb2f9bb291c5f80f7c464b767ea4a51534189eff73",
+  "lyon/jcdecaux/2025/Oct": "3de05b68327ce86979a9e970adbcb130e6be7f21a0bf79f2e5cf36e5a4ce0dfa",
+  "lyon/jcdecaux/2025/Nov": "b21e3fb90915e86b1343056908e2374ba32d253d4e12b857b6858a50b6c98bc2",
+  "lyon/jcdecaux/2025/Dec": "d9a0c410ac5d0712f9a3115e2d6c068aa209025768383246926e76880b832aa9",
+  "lyon/jcdecaux/2026/Jan": "035335d13a88e96021f34f063bd303a36e454a63f6b1da01b850cd714adbff6a",
+  "lyon/jcdecaux/2026/Feb": "ba2e98f178b7876dea13e8fd0f9e99eddc23c28f8ee596ea5c8cbb4833a755ba",
+  "lyon/jcdecaux/2026/Mar": "86dc96bf5f9735b2c7dfb4673363fc976ca68396d1834d586e51d4f5032567e8",
+  "lyon/jcdecaux/2026/Apr": "774a529e179cfda5324fb47cc73d33c26c27e92013e16bdfd6ebbad34a870085",
+  "lyon/jcdecaux/2026/May": "bcc4a7daabfdeab599d61dbb3930237088c4e8f106b013eef886589c6a830efb",
+  "lyon/jcdecaux/2026/Jun": "da6cb0d02802b40d97771e379b1d1b1ccc5c84fb11fb6b6debbd6d3acf2aeec0",
+  "lyon/jcdecaux/2026/Jul": "1f36f09ed06277d77693f163cd6dca1472327d17ce08d7823a3deeb9f82ab51a",
+  "lyon/jcdecaux/2026/Aug": "85f3864b3da1e4ff685c4781cc2843cb68389d4360bb63847a0dcdc18ec1e682",
+  "lyon/jcdecaux/2026/Sep": "d8475b945fdbd18605f477e441792db4cb80ace8ea39ff36bd1055776c2432c2"
+}

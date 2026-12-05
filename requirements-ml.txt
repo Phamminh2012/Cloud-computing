@@ -1,8 +1,13 @@
-# Laptop: history import, dataset building, training
+# Laptop: history import, dataset building, training.
+# Pinned to the versions that trained xgb-20261014152311 (Python 3.14). Full lock: requirements-ml.lock
 -r requirements.txt
-duckdb
-pandas
-pyarrow
-pyiceberg[pyarrow]
-scikit-learn
-matplotlib
+xgboost==3.4.1
+numpy==2.5.3
+pandas==3.0.6
+pyarrow==26.0.0
+pyiceberg[pyarrow]==0.12.0
+scikit-learn==1.9.1
+scipy==1.18.1
+duckdb==1.5.6
+matplotlib==3.11.2
+boto3==1.43.110

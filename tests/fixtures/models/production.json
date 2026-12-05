@@ -1,0 +1,1 @@
+{"model_version": "xgb-20261014152311", "model_key": "models/xgb-20261014152311/model.json", "feature_version": "station_features_v1", "forecast_horizon_minutes": 20, "promoted_at": "2026-10-14T15:23:11.812026+00:00"}
