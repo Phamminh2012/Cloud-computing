@@ -53,6 +53,10 @@ def online_table():
 
 def with_risk(item: dict) -> dict:
     item = plain(item)
+    # The map reads the GBFS names; the processor stores them as current_* (value at prediction time).
+    for name in ("docks", "vehicles"):
+        if f"current_{name}_available" in item:
+            item.setdefault(f"num_{name}_available", item[f"current_{name}_available"])
     item["risk"] = risk_label(item.get("full_probability"), item.get("is_operational", True))
     return item
 

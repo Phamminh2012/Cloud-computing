@@ -116,7 +116,8 @@ def score_snapshot(envelope: dict, capacities: dict, histories: dict, predict, m
         "station_key": f["station_key"], "system_id": f["system_id"], "station_id": f["station_id"],
         "prediction_time": ingested_at, "forecast_time": ingested_at + timedelta(minutes=FORECAST_HORIZON_MINUTES),
         "forecast_horizon_minutes": FORECAST_HORIZON_MINUTES,
-        "current_docks_available": f["num_docks_available"], "capacity": f["capacity"],
+        "current_docks_available": f["num_docks_available"],
+        "current_vehicles_available": f["num_vehicles_available"], "capacity": f["capacity"],
         "full_probability": float(p), "is_operational": is_operational(f),
         "model_version": model_version, "feature_version": FEATURE_VERSION, "predicted_at": now,
     } for f, p in zip(features, predict(vectors))], rejected
@@ -144,9 +145,17 @@ def get_model(s3):
 
 # ---------- state + output ----------
 def load_state(s3) -> dict:
+    """Saved position + histories, or an empty state on the first run.
+
+    Without an unconditional s3:ListBucket, S3 answers AccessDenied (not NoSuchKey) for a missing object, so a
+    failed read is only treated as "no state yet" after a listing confirms the object is really absent."""
     try:
         return json.loads(gzip.decompress(s3.get_object(Bucket=BRONZE_BUCKET, Key=STATE_KEY)["Body"].read()))
-    except s3.exceptions.NoSuchKey:
+    except Exception as error:
+        code = getattr(error, "response", {}).get("Error", {}).get("Code")
+        missing = isinstance(error, s3.exceptions.NoSuchKey) or code in ("NoSuchKey", "AccessDenied")
+        if not missing or s3.list_objects_v2(Bucket=BRONZE_BUCKET, Prefix=STATE_KEY).get("Contents"):
+            raise
         return {"last_key": None, "histories": {}, "published": {}}
 
 
@@ -155,11 +164,12 @@ def save_state(s3, state: dict) -> None:
 
 
 def changed_for_riders(p: dict, published: dict, now: datetime) -> bool:
-    """Write DynamoDB only when a rider would see a change: docks, probability or operational status."""
+    """Write DynamoDB only when a rider would see a change: docks, bikes, probability or operational status."""
     if now - p["prediction_time"] > timedelta(minutes=ONLINE_MAX_AGE_MINUTES):
         return False
     last = published.get(p["station_key"])
     return (last is None or last[0] != p["current_docks_available"] or last[2] != p["is_operational"]
+            or last[3:] != [p["current_vehicles_available"]]
             or abs(last[1] - p["full_probability"]) >= ONLINE_MIN_PROBABILITY_CHANGE)
 
 
@@ -171,7 +181,8 @@ def write_online(table, predictions: list, published: dict, now: datetime) -> in
                 k: (v.isoformat().replace("+00:00", "Z") if isinstance(v, datetime)
                     else Decimal(str(round(v, 4))) if isinstance(v, float) else v)
                 for k, v in p.items() if v is not None})
-            published[p["station_key"]] = [p["current_docks_available"], p["full_probability"], p["is_operational"]]
+            published[p["station_key"]] = [p["current_docks_available"], p["full_probability"], p["is_operational"],
+                                           p["current_vehicles_available"]]
     return len(changed)
 
 

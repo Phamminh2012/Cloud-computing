@@ -1,12 +1,10 @@
-"""PyIceberg catalog for laptop-side tools. REST + local S3 store by default; Glue on AWS (ICEBERG_CATALOG_TYPE=glue)."""
+"""PyIceberg catalog for laptop-side tools. REST catalog on the local S3 store (docker compose)."""
 import os
 
 
 def catalog():
     from pyiceberg.catalog import load_catalog
 
-    if os.environ.get("ICEBERG_CATALOG_TYPE", "rest") == "glue":
-        return load_catalog("lakehouse", type="glue", warehouse=os.environ["ICEBERG_WAREHOUSE"])
     return load_catalog("lakehouse", **{
         "type": "rest",
         "uri": os.environ.get("ICEBERG_REST_URI", "http://localhost:8181"),

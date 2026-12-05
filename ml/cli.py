@@ -32,10 +32,7 @@ def retrain(args) -> None:
     months = f"{args.start}:{args.end}"
     if not args.skip_history:
         step("ml.history", "--months", months, force=args.force)
-    if args.source == "history":
-        step("ml.build_dataset", "--source", "history", "--months", months, force=args.force)
-    else:
-        step("ml.build_dataset", "--source", "silver", force=args.force)
+    step("ml.build_dataset", "--source", "history", "--months", months, force=args.force)
     step("ml.train", *(["--force"] if args.force else []), force=args.force)
 
 
@@ -45,7 +42,6 @@ def main() -> None:
     r = commands.add_parser("retrain", help="whole pipeline: history -> dataset -> train")
     r.add_argument("--start", default=os.environ.get("HISTORY_START", "2025-09"), help="first month, YYYY-MM")
     r.add_argument("--end", default="latest", help="last month, YYYY-MM or 'latest' (last completed month)")
-    r.add_argument("--source", choices=["history", "silver"], default="history")
     r.add_argument("--skip-history", action="store_true", help="do not import months into Bronze")
     r.add_argument("--force", action="store_true")
     t = commands.add_parser("train", help="train/evaluate/promote on the current gold.training_dataset")

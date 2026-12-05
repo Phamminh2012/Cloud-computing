@@ -1,8 +1,8 @@
 # Always-on, near-free AWS resources: Bronze collection, S3-triggered processor (validate + features + XGBoost),
-# Glue catalog (offline training), online store, API. Cost: ~$1-2/month. No Kafka, Flink or EC2.
+# online store, API. Estimated cost: ~$1-2/month. No Kafka, Flink or EC2.
 terraform {
   required_providers {
-    aws = { source = "hashicorp/aws", version = "~> 5.0" }
+    aws = { source = "hashicorp/aws", version = "~> 6.28" }
   }
 }
 
@@ -22,6 +22,10 @@ variable "alert_email" {
 variable "collect_enabled" {
   description = "false pauses the 1-minute collection schedule (no Lambda runs, ~$0) between demos"
   default     = true
+}
+variable "processor_reserved_concurrency" {
+  description = "1 keeps snapshots in order. New accounts with a concurrency quota of 10 reject any reservation: use -1 there."
+  default     = 1
 }
 variable "monthly_budget_usd" {
   default = 10
@@ -81,11 +85,6 @@ resource "aws_s3_bucket_lifecycle_configuration" "lakehouse" {
     filter { prefix = "quarantine/" }
     expiration { days = 30 }
   }
-}
-
-resource "aws_glue_catalog_database" "layers" {
-  for_each = toset(["bronze", "silver", "gold"])
-  name     = each.key
 }
 
 resource "aws_dynamodb_table" "station_latest" {
@@ -199,7 +198,7 @@ resource "aws_iam_role_policy" "processor" {
     { Effect = "Allow", Action = ["s3:PutObject"], Resource = [
       "${aws_s3_bucket.lakehouse.arn}/state/*", "${aws_s3_bucket.lakehouse.arn}/quarantine/*"] },
     { Effect = "Allow", Action = ["s3:ListBucket"], Resource = aws_s3_bucket.lakehouse.arn,
-      Condition = { StringLike = { "s3:prefix" = "bronze/gbfs/*" } } },
+      Condition = { StringLike = { "s3:prefix" = ["bronze/gbfs/*", "state/*"] } } },
     { Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:BatchWriteItem"], Resource = aws_dynamodb_table.station_latest.arn },
     { Effect = "Allow", Action = ["sqs:SendMessage"], Resource = aws_sqs_queue.processor_dlq.arn },
     { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.processor.arn}:*" },
@@ -221,7 +220,7 @@ resource "aws_lambda_function" "processor" {
   architectures                  = ["arm64"]
   memory_size                    = 512
   timeout                        = 120
-  reserved_concurrent_executions = 1 # snapshots must be handled in order: the per-station history is one state object
+  reserved_concurrent_executions = var.processor_reserved_concurrency # in order: the station history is one state object
   environment { variables = local.lambda_env }
   depends_on = [aws_cloudwatch_log_group.processor]
 }
@@ -292,6 +291,23 @@ resource "aws_lambda_function" "api" {
 resource "aws_lambda_function_url" "api" {
   function_name      = aws_lambda_function.api.function_name
   authorization_type = "NONE" # public demo map; read-only, no secrets behind it
+}
+
+# A public Function URL needs both statements (lambda:InvokeFunction is required since October 2025), else it answers 403.
+resource "aws_lambda_permission" "public_url" {
+  statement_id           = "AllowPublicFunctionUrl"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.api.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+
+resource "aws_lambda_permission" "public_url_invoke" {
+  statement_id             = "AllowPublicFunctionUrlInvoke"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.api.function_name
+  principal                = "*"
+  invoked_via_function_url = true
 }
 
 # ---------- monitoring + cost guard ----------

@@ -1,125 +1,120 @@
-# TECHNICAL SPECIFICATION (Cahier des Charges)
+# TECHNICAL SPECIFICATION
 
-**Project Codename:** **DockSure**  
-**Full Academic Title:** *DockSure: A Real-Time Serverless MLOps Pipeline for Urban Bike-Share Dock Forecasting*  
-**Architecture Paradigm:** 100% Serverless, Event-Driven Streaming & MLOps Pipeline (AWS Free-Tier Native)  
-**Initial Deployment:** Lyon (Vélo'v GBFS v3), Multi-City Configurable  
+**Project:** **DockSure**  
+**Full title:** *DockSure: A Real-Time Serverless MLOps Pipeline for Urban Bike-Share Dock Forecasting*  
+**Architecture:** serverless, event-driven (AWS Lambda, S3, DynamoDB), defined in `infra/base/main.tf`  
+**Deployment:** Lyon (Vélo'v, GBFS v3). The system is a Terraform variable, so another GBFS city is a configuration change.  
 
 ---
 
-## 1. Executive Summary & Problem Statement
+## 1. Summary & Problem Statement
 
-Urban bike-share networks face severe supply-demand imbalances during peak commuting hours. Cyclists regularly arrive at their destination station only to discover **zero available docks**, forcing unplanned detours.
+Cyclists regularly reach their destination station and find **zero free docks**. DockSure publishes, for every station, a probability refreshed every minute:
 
-**DockSure** delivers real-time probabilistic forecasts:
 $$\mathbb{P}(\text{Available Docks at } t + 20\text{ min} = 0)$$
 
-The system is designed to fulfill all three core requirements of the Cloud Computing curriculum:
-1. **Data Streaming:** High-throughput, event-driven streaming ingestion and micro-batch stream processing.
-2. **MLOps:** Automated feature extraction, offline chronological model training, versioned model registry, and real-time inference.
-3. **Serverless Computing:** 100% cloud-native serverless architecture with zero persistent servers, auto-scaling to zero, and strictly **$0.00 monthly cloud cost**.
+The project covers the three course themes:
+1. **Data streaming:** minute-level ingestion and event-driven processing of each snapshot.
+2. **MLOps:** one feature definition shared by training and serving, chronological offline training, a versioned model registry, online inference.
+3. **Serverless computing:** no always-on server; estimated cost of about **$1–2 per month**, and about $0 with collection paused.
 
 ---
 
-## 2. Target Architecture (Serverless Event-Driven)
+## 2. Architecture
 
 ```mermaid
 flowchart TD
-    subgraph Ingestion ["1. Event Ingestion & Data Lake"]
-        GBFS["External GBFS API (Lyon / Multi-City)"] -->|Trigger every 1 min| ColLambda["Collector Lambda (Python 3.12)"]
-        ColLambda -->|Archive Raw Snapshot .json.gz| S3Lake[("Amazon S3 Data Lake (raw/)")]
-        ColLambda -->|Fan-out Station Events| SQS["Amazon SQS FIFO (Event Streaming Buffer)"]
+    subgraph Ingestion ["1. Ingestion & data lake"]
+        Sched["EventBridge Scheduler (status: 1 min, information: 1 h)"] --> Col["Collector Lambda"]
+        GBFS["GBFS API (Vélo'v Lyon)"] --> Col
+        Col -->|raw snapshot .json.gz| Bronze[("S3 bronze/gbfs/")]
     end
 
-    subgraph Processing ["2. Streaming Inference & MLOps"]
-        SQS -->|Event Source Mapping (Batch = 50)| InfLambda["Inference Lambda (Python + XGBoost)"]
-        S3Models[("S3 Model Registry (production.json)")] -->|Load Booster at Cold Start| InfLambda
-        InfLambda -->|Feature Calculation & Vectorization| InfLambda
-        InfLambda -->|Batch Put (State-Change Throttled)| DDB[("DynamoDB: station_latest")]
+    subgraph Processing ["2. Processing & inference"]
+        Bronze -->|s3:ObjectCreated on station_status| Proc["Processor Lambda (validate, 18 features, XGBoost)"]
+        Models[("S3 models/production.json")] -->|loaded once per container| Proc
+        Proc <-->|history + position| State[("S3 state/processor/")]
+        Proc -->|rejected rows| Quar[("S3 quarantine/")]
+        Proc -->|throttled writes| DDB[("DynamoDB station_latest")]
+        Proc -.->|after 2 failed retries| DLQ["SQS dead-letter queue"]
     end
 
-    subgraph Serving ["3. Serverless API & Interactive Web GIS"]
-        DDB -->|Single Scan / Point Read| ApiLambda["API Lambda (Python 3.12)"]
-        ApiLambda -->|Lambda Function URL (HTTPS)| WebClient["Web Client (Leaflet.js + OSRM Routing)"]
+    subgraph Serving ["3. API & map"]
+        DDB --> Api["API Lambda (Function URL)"]
+        Bronze -->|latest station_information| Api
+        Api --> Web["Leaflet map (map.html)"]
     end
 ```
 
 ---
 
-## 3. Technology Stack & AWS Free Tier Budget
+## 3. AWS Services & Cost
 
-Every single chosen service falls within the permanent **AWS Free Tier (Always Free)**:
+| Layer | Service | Role | Monthly volume |
+|---|---|---|---|
+| Scheduling | EventBridge Scheduler | Triggers the collector (`rate(1 minute)`, `rate(1 hour)`) | ~44,000 invocations |
+| Ingestion | Lambda `collector` (256 MB, arm64) | Fetches GBFS, writes the raw snapshot to S3 | ~44,000 runs |
+| Data lake | S3 | Bronze snapshots, processor state, models, quarantine | ~44,000 Bronze PUTs; Bronze moves to Infrequent Access after 30 days |
+| Processing | Lambda `processor` (512 MB, arm64) | Validation, features, XGBoost, DynamoDB writes | ~43,000 runs |
+| Online store | DynamoDB on-demand | One item per station (`station_latest`) | Writes only when a rider would see a change |
+| API | Lambda `api` + Function URL | JSON API and the map page | On demand |
+| Reliability | SQS, CloudWatch alarms, SNS, AWS Budgets | Dead-letter queue, error alarms by e-mail, budget alert | — |
 
-| Layer | Service | Role in DockSure | AWS Free Tier Allowance | Our Monthly Usage | Cost |
-|---|---|---|---|---|---|
-| **Scheduling** | Amazon EventBridge | Triggers collector every 60s | 14,000,000 invocations / mo | 43,200 invocations | **$0.00** |
-| **Ingestion** | AWS Lambda | Pulls GBFS, writes S3 & SQS | 1,000,000 requests + 3.2M s | ~86,400 invocations | **$0.00** |
-| **Data Lake** | Amazon S3 | Stores raw historical JSON files | 5 GB standard storage | ~1.2 GB / year (compressed) | **$0.00** |
-| **Streaming** | Amazon SQS (FIFO) | Decoupled event streaming queue | 1,000,000 requests / mo | ~45,000 batch messages | **$0.00** |
-| **ML Inference** | AWS Lambda | Computes features & XGBoost probabilities | Part of 1M requests Free Tier | ~45,000 batch invocations | **$0.00** |
-| **Model Registry** | Amazon S3 | Stores versioned `model.json` artifacts | Negligible storage (< 10 MB) | < 100 reads | **$0.00** |
-| **NoSQL Store** | Amazon DynamoDB | Low-latency state store (`station_latest`) | 25 GB storage + 2.5M reads/writes | ~200,000 throttled writes | **$0.00** |
-| **Web API** | Lambda Function URL | Direct HTTPS API & static file server | Zero API Gateway charges | Free with Lambda | **$0.00** |
-| **Total** | — | — | — | — | **$0.00 / month** |
+**Cost:** about **$1–2 per month** (estimate). Lambda and EventBridge stay within the free allowances; the bill is mostly S3 PUT requests and DynamoDB writes. `-var collect_enabled=false` disables the schedules, which stops every Lambda run.
 
 ---
 
-## 4. Concrete Data Contracts & Schemas
+## 4. Data Contracts
 
-### 4.1. S3 Data Lake Partitioning
-Raw GBFS snapshots are written in standard partitioned Hive paths:
+### 4.1. Bronze layout (S3)
+The collector stores each feed response unchanged, wrapped in an envelope (`system_id`, `city_id`, `country`, `timezone`, `ingested_at`, `payload`):
 ```
-s3://<bucket-name>/raw/gbfs/station_status/system_id=velov-lyon/year=YYYY/month=MM/day=DD/HHMMSS.json.gz
+s3://<bucket>/bronze/gbfs/<feed>/system_id=velov-lyon/dt=YYYY-MM-DD/hour=HH/YYYYMMDDTHHMMSSffffffZ.json.gz
 ```
+`<feed>` is `station_status` (every minute) or `station_information` (every hour).
 
-### 4.2. SQS Streaming Message (Per Station Event)
-The Collector Lambda breaks down the raw GBFS response into individual station events:
-```json
-{
-  "system_id": "velov-lyon",
-  "station_id": "1001",
-  "station_key": "velov-lyon:1001",
-  "event_time_utc": "2026-10-27T08:50:00Z",
-  "num_docks_available": 3,
-  "num_vehicles_available": 18,
-  "capacity": 22,
-  "is_renting": true,
-  "is_returning": true,
-  "is_installed": true,
-  "ingested_at": "2026-10-27T08:50:04Z"
-}
-```
+### 4.2. Other S3 prefixes
+| Prefix | Content |
+|---|---|
+| `state/processor/<system_id>.json.gz` | Processor state: last processed Bronze key, per-station dock history (60 min), last published values |
+| `models/<version>/model.json`, `models/<version>/metadata.json` | Model registry |
+| `models/production.json` | Pointer to the production model (`model_version`, `model_key`, `feature_version`, `forecast_horizon_minutes`) |
+| `quarantine/system_id=<system_id>/` | Rows rejected by validation, with an error code (expire after 30 days) |
 
-### 4.3. DynamoDB Table Schema: `station_latest`
-* **Table Name:** `station_latest`
-* **Partition Key (Hash):** `station_key` (String, e.g., `"velov-lyon:1001"`)
+### 4.3. Validation rules (processor)
+A station row is rejected with the first failing code: `SCHEMA_MISSING_ID`, `SCHEMA_INVALID_EVENT_TIME`, `SCHEMA_INVALID_NUM_DOCKS_AVAILABLE`, `SCHEMA_INVALID_NUM_VEHICLES_AVAILABLE`, `SCHEMA_INVALID_OPERATIONAL_FLAG`, `SEMANTIC_EMPTY_ID`, `SEMANTIC_NEGATIVE_DOCKS`, `SEMANTIC_NEGATIVE_VEHICLES`, `SEMANTIC_NEGATIVE_CAPACITY`, `SEMANTIC_EVENT_TIME_IN_FUTURE`.
+
+### 4.4. DynamoDB table `station_latest`
+* **Partition key:** `station_key` (String, `"<system_id>:<station_id>"`, e.g. `"velov-lyon:1001"`)
 * **Attributes:**
-  * `current_docks_available` (Number)
-  * `capacity` (Number)
-  * `full_probability` (Number, 0.00 to 1.00)
-  * `risk_level` (String: `"LOW"` | `"MEDIUM"` | `"HIGH"` | `"UNAVAILABLE"`)
-  * `is_operational` (Boolean)
-  * `forecast_time` (String UTC ISO 8601, $t + 20\text{ min}$)
-  * `predicted_at` (String UTC ISO 8601)
-  * `model_version` (String, e.g., `"v1.2.0"`)
+  * `system_id`, `station_id` (String)
+  * `current_docks_available`, `current_vehicles_available`, `capacity` (Number)
+  * `full_probability` (Number, 0 to 1, 4 decimals)
+  * `is_operational` (Boolean: installed, renting, returning and not stale)
+  * `prediction_time`, `forecast_time` (`prediction_time` + 20 min), `predicted_at` (String, UTC ISO 8601)
+  * `forecast_horizon_minutes` (Number)
+  * `model_version`, `feature_version` (String)
+* **Write throttling:** an item is rewritten only when docks, bikes, operational status or the probability (by ≥ 0.02) changed.
 
-### 4.4. API Endpoints
-* `GET /`: Serves the single-page application (`map.html`).
-* `GET /stations`: Returns a JSON array of all operational stations with current dock counts, geo-coordinates (`lat`, `lon`), predicted probability, and risk badge.
-* `GET /predictions/{system_id}/{station_id}`: Point-query for single station status.
+### 4.5. API
+* `GET /`: the map page (`map.html`).
+* `GET /stations`: every station with a usable location. Reference data (name, `lat`, `lon`, capacity) is merged with the station's latest DynamoDB item, plus `num_docks_available`, `num_vehicles_available` and `risk`.
+* `GET /predictions/{system_id}/{station_id}`: the latest prediction for one station.
+
+`risk` is a business rule computed by the API, not stored: `HIGH` if the probability is ≥ 0.6, `MEDIUM` if ≥ 0.3, else `LOW`; `UNAVAILABLE` if the station is not operational, `UNKNOWN` if it has no prediction yet.
 
 ---
 
-## 5. Machine Learning & Feature Specification
+## 5. Machine Learning
 
-* **Model Algorithm:** XGBoost Classifier (Extreme Gradient Boosting on decision trees).
-* **Target Variable:** $Y = 1$ if station has 0 free docks in 20 minutes, else $Y = 0$.
-* **Feature Vector (18 dimensions):**
-  1. `current_docks_available`
-  2. `capacity`
-  3. `occupancy_ratio` ($\frac{\text{bikes}}{\text{capacity}}$)
-  4. `lag_15m_docks`, `lag_30m_docks`, `lag_60m_docks`
-  5. `net_change_15m`, `net_change_30m`
-  6. `local_hour`, `day_of_week`, `is_weekend`
-  7. Geographic station metadata (`lat`, `lon`)
-* **Inference Runtime:** Executed via `xgboost.Booster()` directly inside the Inference Lambda. Average execution time per 50-station batch: **< 15 ms**.
+* **Algorithm:** XGBoost binary classifier (hyperparameters in [`config/model.json`](../config/model.json)).
+* **Target:** $Y = 1$ if the station has 0 free docks 20 minutes later, else $Y = 0$.
+* **Training data:** ~13 months of Lyon history (public archive, 12-minute snapshots), chronological train / validation / test split.
+* **Features (18, `features/station_features.py`, version `station_features_v1`):**
+  1. Current state: `num_docks_available`, `num_vehicles_available`, `capacity`, `occupancy_ratio`, `docks_ratio`
+  2. Lags: `docks_lag_15m`, `docks_lag_30m`, `delta_docks_15m`, `delta_docks_30m`
+  3. 60-minute window (time-weighted): `mean_docks_60m`, `min_docks_60m`, `max_docks_60m`, `std_docks_60m`
+  4. Calendar (station local time): `local_hour`, `local_day_of_week`, `is_weekend`, `sin_hour`, `cos_hour`
+* **Training-serving consistency:** the same `update()` function builds features offline and in the Processor Lambda. The processor refuses a model whose `feature_version` or horizon differs from its own.
+* **Results (held-out test set):** PR-AUC 0.847, ROC-AUC 0.985, Brier 0.0237; curves in `model_output/<version>/`.
+* **Inference:** `xgboost.Booster` inside the Processor Lambda, one call per snapshot (all stations at once).

@@ -1,11 +1,8 @@
 """Build gold.training_dataset: features (shared online code) + future labels, written to Iceberg.
 
-Sources:
-  history  external archive months imported into Bronze (pretraining)
-  silver   our own silver.station_observations (fine-tuning / retraining once enough data exists)
+Source: the external archive months imported into Bronze (`history`).
 
 Run: python -m ml.build_dataset --source history --months 2025-10:2026-09
-     python -m ml.build_dataset --source silver
 """
 import argparse
 import hashlib
@@ -74,12 +71,6 @@ def compute_features(obs: pd.DataFrame) -> pd.DataFrame:
         c for c in MODEL_FEATURES if c in obs.columns])], axis=1)
 
 
-def load_silver() -> pd.DataFrame:
-    df = catalog().load_table("silver.station_observations").scan(selected_fields=tuple(OBS_COLUMNS)).to_pandas()
-    df["event_time_utc"] = pd.to_datetime(df["event_time_utc"], utc=True)
-    return df
-
-
 def build(obs: pd.DataFrame, source: str) -> pd.DataFrame:
     labeled = add_labels(obs, FORECAST_HORIZON_MINUTES)
     labeled["window_covered"] = feature_window_covered(labeled, WINDOW_MINUTES)
@@ -109,18 +100,15 @@ def write(dataset: pd.DataFrame, fingerprint: str) -> int:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source", choices=["history", "silver"], required=True)
-    parser.add_argument("--months", help="YYYY-MM:YYYY-MM (history source)")
+    parser.add_argument("--source", choices=["history"], default="history")
+    parser.add_argument("--months", required=True, help="YYYY-MM:YYYY-MM")
     args = parser.parse_args()
-    if args.source == "history":
-        months, s3 = month_range(args.months), s3_client()
-        fingerprint = input_fingerprint("history", month_files(months, s3))
-    else:
-        fingerprint = input_fingerprint("silver", [catalog().load_table("silver.station_observations").current_snapshot().snapshot_id])
+    months, s3 = month_range(args.months), s3_client()
+    fingerprint = input_fingerprint("history", month_files(months, s3))
     if unchanged(fingerprint) and not FORCE:
         print(f"{TRAINING_TABLE} already built from these inputs ({fingerprint}): skipped. RETRAIN_FORCE=1 rebuilds anyway.")
         raise SystemExit(0)
-    observations = load_observations(months, s3) if args.source == "history" else load_silver()
+    observations = load_observations(months, s3)
     print(f"observations: {len(observations):,}")
     data = build(observations, args.source)
     print(f"training rows: {len(data):,}  positive rate: {data['label_full'].mean():.3%}  "

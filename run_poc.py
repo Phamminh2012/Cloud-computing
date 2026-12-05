@@ -4,7 +4,8 @@
 This script runs the entire DockSure pipeline locally without Docker or AWS:
 1. Ingestion: Fetches live Lyon GBFS v3 data (station_information & station_status).
 2. Streaming / Feature Processing: Computes real-time occupancy and lag features.
-3. MLOps Inference: Calculates 20-min dock saturation probabilities and risk levels.
+3. Inference: Estimates 20-min dock saturation probabilities with a heuristic stand-in for the
+   XGBoost model (the real model runs in the Processor Lambda), then derives risk levels.
 4. Serving: Starts an HTTP server on port 8000 serving map.html and /stations.
 5. Auto-refresh: Periodically polls live data every 60 seconds.
 
@@ -22,12 +23,14 @@ import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("docksure_poc")
 
 GBFS_DISCOVERY_URL = "https://api.cyclocity.fr/contracts/lyon/gbfs/v3/gbfs.json"
 SYSTEM_ID = "velov-lyon"
+LOCAL_TZ = ZoneInfo("Europe/Paris")  # rush hours are Lyon time, wherever the script runs
 PORT = int(os.environ.get("PORT", "8000"))
 MAP_HTML_PATH = Path(__file__).parent / "serving" / "map.html"
 
@@ -84,7 +87,7 @@ def predict_saturation_probability(docks: int, bikes: int, capacity: int, is_ren
         base_prob = 1.0 / (1.0 + math.exp(6.0 * (empty_dock_ratio - 0.25)))
 
     # Temporal feature: Evening rush hour peak (17:00 - 19:30) increases pressure on residential docks
-    now_hour = datetime.now().hour
+    now_hour = datetime.now(LOCAL_TZ).hour
     if 17 <= now_hour <= 19:
         base_prob = min(0.98, base_prob * 1.25)
 
