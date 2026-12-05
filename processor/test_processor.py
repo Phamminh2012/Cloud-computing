@@ -39,6 +39,7 @@ def test_score_snapshot_builds_history_and_flags_bad_rows():
     p.score_snapshot(env0, {"1": 20}, histories, predict, "v1")
     [pred], rejected = p.score_snapshot(env1, {"1": 20}, histories, predict, "v1")
     assert pred["full_probability"] == 0.9 and pred["current_docks_available"] == 0 and not rejected
+    assert pred["current_vehicles_available"] == 10
     assert [d for _, d in histories["velov-lyon:1"]] == [4, 0]
     assert p.score_snapshot(env1, {"1": 20}, histories, predict, "v1")[0] == []  # replayed snapshot: ignored
     _, bad = snapshot(6, num_docks_available=-3)
@@ -90,6 +91,28 @@ def test_run_is_incremental_and_throttles_writes():
     assert float(table.items["velov-lyon:1"]["full_probability"]) == 0.1
     assert json.loads(gzip.decompress(s3.objects[p.STATE_KEY]))["last_key"].endswith("T040200000000Z.json.gz")
     assert len(json.loads(gzip.decompress(s3.objects[p.STATE_KEY]))["published"]) == 1  # 2 unchanged writes skipped
+
+
+def test_first_run_without_state_when_s3_denies_missing_key():
+    """AWS returns AccessDenied instead of NoSuchKey when the role cannot list the bucket root."""
+    class Denied(Exception):
+        response = {"Error": {"Code": "AccessDenied"}}
+
+    class DenyingS3(FakeS3):
+        def get_object(self, Bucket, Key):
+            if Key not in self.objects:
+                raise Denied
+            return super().get_object(Bucket, Key)
+
+    s3 = DenyingS3()
+    assert p.load_state(s3) == {"last_key": None, "histories": {}, "published": {}}
+    s3.objects[p.STATE_KEY] = b"exists but unreadable"
+    s3.get_object = lambda Bucket, Key: (_ for _ in ()).throw(Denied())
+    try:
+        p.load_state(s3)
+        raise AssertionError("a denied read of an existing state must not reset it")
+    except Denied:
+        pass
 
 
 if __name__ == "__main__":
