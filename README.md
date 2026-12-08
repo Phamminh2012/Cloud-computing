@@ -1,16 +1,28 @@
 # DockSure 🚲
 
-> **A Real-Time Serverless MLOps Pipeline for Urban Bike-Share Dock Forecasting**  
-> *100% Cloud-Native, Event-Driven Serverless Architecture, no always-on server (~$1–2/month).*
+> **Will my bike-share station be full when I arrive?**  
+> A serverless AWS pipeline that forecasts, every minute, the risk that each station has no free dock 20 minutes from now. No always-on server, about $1–2 per month.
+
+[![Live demo: open the map](https://img.shields.io/badge/%E2%96%B6_LIVE_DEMO-Open_the_map-2563eb?style=for-the-badge)](https://wxaikm4fnmut7slxdfujveurom0srgap.lambda-url.eu-north-1.on.aws/)
 
 [![AWS cost](https://img.shields.io/badge/AWS_cost-~%241--2%2Fmonth-success?logo=amazon-aws)](docs/technical_spec.md)
 [![Architecture](https://img.shields.io/badge/Architecture-Serverless_Event--Driven-blue?logo=serverless)](docs/adr_001_serverless_migration.md)
-[![Target City](https://img.shields.io/badge/City-Lyon_(V%C3%A9lo'v)-orange)](https://api.cyclocity.fr/contracts/lyon/gbfs/v3/gbfs.json)
+[![Data](https://img.shields.io/badge/Data-GBFS_(any_city)-orange)](https://gbfs.org/)
 [![Model](https://img.shields.io/badge/Model-XGBoost_(PR--AUC_0.847)-success?logo=scikit-learn)](config/model.json)
 
-**Live demo:** <https://wxaikm4fnmut7slxdfujveurom0srgap.lambda-url.eu-north-1.on.aws/> (the stack described below, deployed on AWS and refreshed every minute; online until the course grading is over).
+[![DockSure web map: live stations in Lyon, a planned route and the three recommended arrival docks with their risk of being full](docs/images/docksure-map.png)](https://wxaikm4fnmut7slxdfujveurom0srgap.lambda-url.eu-north-1.on.aws/)
 
-**Course:** CO3141 Cloud Computing, HCMUT, semester 261. **Team:** Phạm Quang Minh, Phan Quý Khang, Pierre Louis Morel.
+*The live map: every station coloured by its risk of being full in 20 minutes, and for a planned trip, the arrival docks ranked from safest to riskiest. The demo is the stack described below, deployed on AWS and refreshed every minute; it stays online until the course grading is over.*
+
+> [!IMPORTANT]
+> **DockSure works with any city, not only Lyon.** It reads **GBFS**, the open standard that hundreds of bike-share systems publish worldwide. **To plug in another city, change the source feed: one Terraform variable, no code change in the pipeline.** Lyon (Vélo'v) is only our example. See [Use another city](#use-another-city).
+
+**Course:** CO3141 Cloud Computing, HCMUT, semester 261.
+
+**Team:**
+* Phạm Quang Minh
+* Phan Quý Khang
+* Morel Pierre Louis
 
 ---
 
@@ -27,20 +39,35 @@ If a station has a high probability ($\ge 60\%$) of being full upon arrival, the
 
 ## 2. Serverless Event-Driven Architecture
 
-Instead of running 24/7 server clusters (like Kafka or Flink), DockSure uses an **event-driven, serverless pipeline** that auto-scales on demand:
+Instead of running server clusters 24/7 (our first prototype used Kafka and Flink), DockSure is an **event-driven, serverless pipeline**: each step is a function that runs only when there is something to do.
 
+```mermaid
+flowchart LR
+    SCH(["EventBridge Scheduler"]) -. "every minute" .-> C
+    G["GBFS feed (any city)"] --> C["Collector Lambda"]
+    C --> B[("S3 Bronze: raw snapshots")]
+    B -- "ObjectCreated event" --> P["Processor Lambda: validation, 18 features, XGBoost"]
+    P --> D[("DynamoDB: station_latest")]
+    P -. "failed runs" .-> Q[["SQS dead-letter queue"]]
+    D --> A["API Lambda (public Function URL)"]
+    A --> M["Web map"]
 ```
-GBFS Feed ──► Collector Lambda (1/min) ──► Bronze Data Lake (S3 raw .json.gz)
-                                                │
-                                                ▼ (s3:ObjectCreated)
-                                      Processor Lambda (XGBoost)
-                                                │ (write-throttled)
-                                                ▼
-                                      DynamoDB station_latest
-                                                │
-                                                ▼
-                                      API Lambda (Function URL) ──► Interactive Web Map
-```
+
+### AWS services used
+
+| Service | Role in DockSure | Why this choice |
+|---|---|---|
+| **EventBridge Scheduler** | Starts the collector every minute (station status) and every hour (station list). | A managed timer: no server to keep awake. |
+| **Lambda** (3 functions, Python 3.12, arm64) | Collector, processor (features + XGBoost) and API. | Runs only when triggered and is billed per millisecond. |
+| **S3** | Raw snapshots (`bronze/`), the model (`models/`), the processor state and rejected records (`quarantine/`). | Cheap, durable storage that also emits the event waking the processor. Snapshots move to Infrequent Access after 30 days. |
+| **DynamoDB** (on-demand) | `station_latest`: the latest prediction of each station, read by the API. | Millisecond reads by key, pay per request, nothing to size. |
+| **Lambda Function URL** | Public HTTPS address of the API and the map. | No API Gateway or load balancer to pay for. |
+| **SQS** | Dead-letter queue for processor runs that failed. | Nothing is lost silently; failures can be inspected and replayed. |
+| **CloudWatch + SNS** | Logs (kept 7 days), error alarms on the collector and the processor, e-mail to the team. | We are told when the pipeline breaks. |
+| **AWS Budgets** | E-mail when the forecast monthly spend passes 80% of $10. | Protects against a surprise bill. |
+| **IAM** | One role per function, limited to what that function needs. | Least privilege. |
+
+Everything is created by one **Terraform** stack (32 resources), so the whole system can be rebuilt or destroyed with one command.
 
 ### Key Architectural Choices:
 1. **S3-Triggered Processing:** New snapshots in Bronze wake the **Processor Lambda** via S3 `ObjectCreated` events. No polling servers, no idle cost.
@@ -98,28 +125,15 @@ venv/bin/python -m ml.cli retrain --start 2025-09 --end 2026-09
 
 ---
 
-## 5. Model Retraining (MLOps Pipeline)
+## 5. Model Retraining
 
-Retrain with a single command on historical or collected data:
+The model is retrained with one command, from the import of the history to the promotion of the new model:
 ```bash
-python -m ml.cli retrain                     # automated import -> dataset -> train -> promote
-python -m ml.cli retrain --force             # rebuild and retrain everything
-python -m ml.cli config                      # display active hyperparameter config
+python -m ml.cli retrain
 ```
+A new model is promoted only if it passes the thresholds set in [`config/model.json`](config/model.json), which also holds the hyperparameters and the chronological train / validation / test split. Each run saves its ROC, precision-recall, calibration and training curves in `model_output/<version>/`.
 
-* **Configuration:** [`config/model.json`](config/model.json) defines XGBoost hyperparameters (depth 6, eta 0.1, logloss early stopping), chronological train/val/test splits, and automated promotion thresholds (`min_pr_auc: 0.3`).
-* **Evaluation Artifacts:** Each run saves ROC, PR, calibration, and training curves into `model_output/<version>/`, logging metrics to `model_output/metrics.jsonl`.
-
-### Reproduce the published model
-
-From a clean clone (needs Docker, Python 3.14 and internet):
-```bash
-scripts/reproduce_training.sh
-```
-It starts a throwaway SeaweedFS + Iceberg stack (compose project `velov-repro`, ports 19000/18181, removed at the end), installs the exact training environment from `requirements-ml.lock` into `.repro/venv`, imports the months 2025-09..2026-09, rebuilds the dataset, trains, and prints the metrics next to [`xgb-20261014152311`](model_output/xgb-20261014152311/metadata.json). It exits non-zero if test PR-AUC differs by more than 0.001.
-
-* **Data:** each history month is checked against [`config/history_sha256.json`](config/history_sha256.json); if the archive republishes a pinned month, `ml.history` stops (`HISTORY_ALLOW_CHANGED=1` downgrades that to a warning).
-* **Seed:** `xgboost.seed` (0) in `config/model.json`, also used for the train-curve sample. `tree_method: hist` is multithreaded; float sums can differ in the last bits across CPUs or thread counts. To rule that out, add `"nthread": 1` to `xgboost.params` (slower).
+The published model can be rebuilt from a clean clone with `scripts/reproduce_training.sh`. Details, and how to deploy a retrained model: [docs/model_training.md](docs/model_training.md).
 
 ---
 
@@ -172,33 +186,48 @@ aws dynamodb scan --table-name station_latest --select COUNT                # on
 curl -s <map_url>stations | head -c 300                                     # JSON with risk levels
 ```
 
+### Use another city
+
+The feed is one Terraform variable, `system`. Put it in a file, for example `newyork.tfvars`:
+```hcl
+system = {
+  gbfs_url  = "https://gbfs.citibikenyc.com/gbfs/gbfs.json"
+  system_id = "citibike-nyc"
+  city_id   = "nyc"
+  country   = "US"
+  timezone  = "America/New_York"
+}
+```
+```bash
+terraform apply -var alert_email=you@example.com -var-file=newyork.tfvars
+```
+The collector, the processor, the features and the API contain nothing specific to Lyon, and they accept GBFS 1.x, 2.x and 3.0. We checked this by running the unchanged code and the published model on the live feeds of New York (GBFS 2.x, 2,520 stations) and Toulouse (GBFS 3.0, 466 stations): every station was scored, none rejected.
+
+Two things remain tuned for Lyon:
+* **The model** was trained on Lyon history. Its 18 features are generic (docks, capacity, recent trend, local time), so it runs on any city, but its accuracy is only measured on Lyon. For another city, retrain on that city's history (`HISTORY_CITY` and `HISTORY_PROVIDER`, section 5).
+* **The web map** opens centred on Lyon, hides stations outside the Lyon area and searches French addresses. These are a few lines in [`serving/map.html`](serving/map.html).
+
 **Stop or remove:**
 ```bash
 terraform apply -var alert_email=you@example.com -var collect_enabled=false   # pause (about $0)
 aws s3 rm s3://<bucket> --recursive && terraform destroy -var alert_email=you@example.com   # remove everything
 ```
 
-To deploy a model you retrained yourself (Option B), copy it from the local store instead of `tests/fixtures/models`:
-```bash
-AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local \
-  aws s3 cp s3://lakehouse/models ./models --recursive --endpoint-url http://localhost:9000
-aws s3 cp ./models s3://<bucket>/models --recursive
-```
-The processor needs `models/production.json` and `models/<version>/model.json`. `scripts/build_processor.sh` builds the same `processor.zip` inside the official Lambda image (needs Docker, byte-for-byte reproducible), and `scripts/test_processor_local.py` runs that package offline on a real snapshot.
+To deploy a model you retrained yourself, or to build the processor package inside the official Lambda image, see [docs/model_training.md](docs/model_training.md).
 
 ---
 
 ## 7. Tests
 
-Tests are plain modules, without a test runner:
+Nine test modules, run as plain Python modules (no test runner):
 ```bash
-python -m collector.test_collector
-python -m processor.test_normalize
-python -m processor.test_processor
-python -m features.test_station_features
-python -m ml.test_config
+for m in collector.test_collector processor.test_normalize processor.test_processor \
+         features.test_station_features ml.test_config ml.test_history \
+         ml.test_idempotency ml.test_labels ml.test_report; do
+  python -m $m || break
+done
 ```
-The other `ml/test_*` modules also need the training dependencies (`pip install -r requirements-ml.txt`).
+The `ml.*` tests other than `ml.test_config` need the training dependencies (`pip install -r requirements-ml.txt`).
 
 ---
 
@@ -212,6 +241,7 @@ The full engineering and academic documentation is organized in [`docs/`](docs/)
 | **[docs/adr_001_serverless_migration.md](docs/adr_001_serverless_migration.md)** | **Architecture Decision Record (ADR):** Trade-off analysis justifying the move from Kafka/Flink to S3-triggered Lambdas. |
 | **[docs/ui_ux_improvements.md](docs/ui_ux_improvements.md)** | **UI/UX Audit & Product Evolution:** Analysis of departure vs. arrival workflows, dynamic ETA horizons, and navigation handoff. |
 | **[docs/roadmap.md](docs/roadmap.md)** | **Delivery Roadmap & Work Breakdown:** 5 project phases and the 3 work areas. |
+| **[docs/model_training.md](docs/model_training.md)** | **Model Training:** Retraining commands, reproducing the published model, deploying a retrained model. |
 | **[docs/code_track.md](docs/code_track.md)** | **Code Track:** File-by-file walkthrough of ingestion, processor, features and the model CLI, in data-flow order. |
 | **[docs/legacy_architecture.md](docs/legacy_architecture.md)** | **Legacy Architecture Reference:** Full technical documentation of the initial Flink/Kafka/Iceberg prototype (v1.0). |
 
@@ -221,7 +251,7 @@ The full engineering and academic documentation is organized in [`docs/`](docs/)
 
 ```text
 .
-├── docs/                 <- Specifications, ADR, UI/UX audit, and delivery roadmap
+├── docs/                 <- Specifications, ADR, model training guide, UI/UX audit and roadmap
 ├── collector/            <- GBFS ingestion Lambda (hourly info + minutely status)
 ├── processor/            <- S3-triggered event processor, validation, features & XGBoost
 ├── features/             <- Mathematical time-series feature engineering (18 features)
