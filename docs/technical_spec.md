@@ -16,7 +16,7 @@ $$\mathbb{P}(\text{Available Docks at } t + 20\text{ min} = 0)$$
 The project covers the three course themes:
 1. **Data streaming:** minute-level ingestion and event-driven processing of each snapshot.
 2. **MLOps:** one feature definition shared by training and serving, chronological offline training, a versioned model registry, online inference.
-3. **Serverless computing:** no always-on server; estimated cost of about **$1–2 per month**, and about $0 with collection paused.
+3. **Serverless computing:** no always-on server; measured cost of about **$3 per month**, and about $0 with collection paused.
 
 ---
 
@@ -60,7 +60,7 @@ flowchart TD
 | API | Lambda `api` + Function URL | JSON API and the map page | On demand |
 | Reliability | SQS, CloudWatch alarms, SNS, AWS Budgets | Dead-letter queue, error alarms by e-mail, budget alert | — |
 
-**Cost:** about **$1–2 per month** (estimate). Lambda and EventBridge stay within the free allowances; the bill is mostly S3 PUT requests and DynamoDB writes. `-var collect_enabled=false` disables the schedules, which stops every Lambda run.
+**Cost:** about **$3 per month** (measured over the first three days of the live deployment: $0.23 of usage in 62 hours). Lambda and EventBridge stay within the free allowances; the bill is mostly DynamoDB writes and S3 PUT requests. `-var collect_enabled=false` disables the schedules, which stops every Lambda run.
 
 ---
 

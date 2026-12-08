@@ -40,7 +40,7 @@ A queue between collector and processor (SQS FIFO fan-out, one message per stati
 
 | Evaluation Criteria | Legacy Lakehouse (v1.0) | Serverless (v2.0, implemented) | Rationale |
 |---|---|---|---|
-| **Monthly AWS cost** | ~$60–$80 | **~$1–2 (estimate)** | No EC2. Mostly S3 PUT requests and DynamoDB writes; ~$0 with collection paused. |
+| **Monthly AWS cost** | ~$60–$80 | **~$3 (measured)** | No EC2. Mostly DynamoDB writes and S3 PUT requests; ~$0 with collection paused. |
 | **Event transport** | Kafka broker + Schema Registry | **S3 `ObjectCreated` notification** | The raw file is the event; nothing to operate. |
 | **Stream processing** | Flink JobManager + TaskManager | **Processor Lambda** (reserved concurrency 1) | One snapshot per minute, handled in order. |
 | **Processing state** | Flink keyed state + checkpoints | **One gzip JSON object in S3** | Small: 60 minutes of history per station. |

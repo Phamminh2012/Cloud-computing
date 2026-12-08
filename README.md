@@ -1,28 +1,28 @@
 # DockSure 🚲
 
 > **Will my bike-share station be full when I arrive?**  
-> A serverless AWS pipeline that forecasts, every minute, the risk that each station has no free dock 20 minutes from now. No always-on server, about $1–2 per month.
+> A serverless AWS pipeline that forecasts, every minute, the risk that each station has no free dock, and a map that adapts this risk to **your own arrival time**. No always-on server, about $3 per month (measured).
 
 [![Live demo: open the map](https://img.shields.io/badge/%E2%96%B6_LIVE_DEMO-Open_the_map-2563eb?style=for-the-badge)](https://wxaikm4fnmut7slxdfujveurom0srgap.lambda-url.eu-north-1.on.aws/)
 
-[![AWS cost](https://img.shields.io/badge/AWS_cost-~%241--2%2Fmonth-success?logo=amazon-aws)](docs/technical_spec.md)
+[![AWS cost](https://img.shields.io/badge/AWS_cost-~%243%2Fmonth_(measured)-success?logo=amazon-aws)](docs/technical_spec.md)
 [![Architecture](https://img.shields.io/badge/Architecture-Serverless_Event--Driven-blue?logo=serverless)](docs/adr_001_serverless_migration.md)
 [![Data](https://img.shields.io/badge/Data-GBFS_(any_city)-orange)](https://gbfs.org/)
 [![Model](https://img.shields.io/badge/Model-XGBoost_(PR--AUC_0.847)-success?logo=scikit-learn)](config/model.json)
 
 [![DockSure web map: live stations in Lyon, a planned route and the three recommended arrival docks with their risk of being full](docs/images/docksure-map.png)](https://wxaikm4fnmut7slxdfujveurom0srgap.lambda-url.eu-north-1.on.aws/)
 
-*The live map: every station coloured by its risk of being full in 20 minutes, and for a planned trip, the arrival docks ranked from safest to riskiest. The demo is the stack described below, deployed on AWS and refreshed every minute; it stays online until the course grading is over.*
+*The live map: once a departure is set, every station is coloured by its risk of being full **when you would reach it by bike**, and the arrival docks of a planned trip are ranked from safest to riskiest. The demo is the stack described below, deployed on AWS and refreshed every minute; it stays online until the course grading is over.*
 
 > [!IMPORTANT]
 > **DockSure works with any city, not only Lyon.** It reads **GBFS**, the open standard that hundreds of bike-share systems publish worldwide. **To plug in another city, change the source feed: one Terraform variable, no code change in the pipeline.** Lyon (Vélo'v) is only our example. See [Use another city](#use-another-city).
 
 **Course:** CO3141 Cloud Computing, HCMUT, semester 261.
 
-**Team:**
-* Phạm Quang Minh
-* Phan Quý Khang
-* Morel Pierre Louis
+**Team:** Cloud Exchange
+* Minh
+* Khang
+* Louis
 
 ---
 
@@ -30,10 +30,16 @@
 
 In high-density urban bike-share networks (such as **Vélo'v in Lyon** or Vélib' in Paris), cyclists regularly experience the "full dock frustration": you pedal 20 minutes to your destination only to find **zero free docks**, forcing you into unplanned detours.
 
-**DockSure** solves this by delivering real-time probabilistic forecasts:
-$$\mathbb{P}(\text{Available Docks at } t + 20\text{ min} = 0)$$
+**DockSure** answers one question for every station: *will there be a free dock when I get there?* It works in two layers:
 
-If a station has a high probability ($\ge 60\%$) of being full upon arrival, the cyclist is proactively alerted and guided to the lowest-risk neighboring station.
+1. **The model, in the cloud.** Every minute, XGBoost scores every station with the probability that it has no free dock 20 minutes later:
+   $$\mathbb{P}(\text{Available Docks at } t + 20\text{ min} = 0)$$
+   20 minutes is the horizon the model is trained and evaluated on (section 3).
+2. **The arrival-time risk, on the map.** Riders do not all arrive in 20 minutes. As soon as a departure is set, the map estimates the bike travel time to **each** station from the distance, and adapts the risk to that arrival time: for a station 3 minutes away, the number of docks free right now counts most; the further the station, the more the model's forecast takes over. A ride to the next street and a ride across the city therefore get different answers for the same station. Without a departure, the map shows the 20-minute forecast.
+
+Stations are coloured by this arrival-time risk (moderate from 30%, high from 60%), and for a planned trip the map recommends the safest docks near the destination.
+
+The arrival-time adjustment is a simple rule applied in the browser (`calculateDynamicEtaRisk` in [`serving/map.html`](serving/map.html)), not a second trained model: the accuracy figures of section 3 are those of the 20-minute forecast.
 
 ---
 
@@ -74,7 +80,23 @@ Everything is created by one **Terraform** stack (32 resources), so the whole sy
 2. **Stateful Feature Extraction:** Station history is maintained in an S3 state object (`state/processor/<system>.json.gz`), providing historical lags (15m, 30m) without database overhead.
 3. **Write Throttling:** DynamoDB updates are emitted only when dock counts change, operational status flips, or predicted probability moves by $\ge 2\%$.
 4. **Resilience & Quarantine:** Malformed records route to `quarantine/` in S3; processing failures route to an SQS Dead-Letter Queue (DLQ).
-5. **FinOps & Cost:** Estimated AWS cost is **~$1–2/month** (mostly S3 PUT requests and DynamoDB writes; zero EC2). Pausing collection (`-var collect_enabled=false`) stops every Lambda run and brings it to about **$0**.
+5. **FinOps & Cost:** Measured AWS cost is **about $3/month** (mostly DynamoDB writes and S3 PUT requests; zero EC2). Pausing collection (`-var collect_enabled=false`) stops every Lambda run and brings it to about **$0**.
+
+### Measured on the live deployment
+
+Figures read from CloudWatch, S3 and Cost Explorer on our deployment, from 5 December 2026 09:53 UTC to 8 December 07:44 UTC (70 hours of continuous operation):
+
+| What | Measured |
+|---|---|
+| **Collector** | 4,262 runs, **0 errors**. Median 0.59 s, 95th percentile 0.67 s. |
+| **Processor** | 4,191 runs, **0 errors**, 0 rejected records. Median 0.97 s, 95th percentile 1.21 s, slowest 7.6 s (cold start). 34 cold starts. Peak memory 197 MB of 512 MB. |
+| **API** | 195 requests, 0 errors. Median 0.44 s. |
+| **Failures** | Dead-letter queue empty, quarantine empty, no alarm raised. |
+| **Freshness** | One snapshot per minute; predictions are in DynamoDB 1 to 2 seconds after the snapshot reaches S3. |
+| **Coverage** | 466 to 467 stations scored on every run. |
+| **Write throttling** | 63 DynamoDB writes per run on average instead of 467: **87% of writes avoided**. |
+| **Storage** | 4,193 raw snapshots, 29.5 MB (about 300 MB per month). |
+| **Cost** | $0.23 of usage over the first 62 hours billed, which is **about $2.70 per month**: DynamoDB writes 67%, S3 requests 32%. Lambda stays inside the free tier. |
 
 ---
 
