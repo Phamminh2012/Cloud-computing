@@ -48,15 +48,15 @@ The arrival-time adjustment is a simple rule applied in the browser (`calculateD
 Instead of running server clusters 24/7 (our first prototype used Kafka and Flink), DockSure is an **event-driven, serverless pipeline**: each step is a function that runs only when there is something to do.
 
 ```mermaid
-flowchart LR
-    SCH(["EventBridge Scheduler"]) -. "every minute" .-> C
+flowchart TD
     G["GBFS feed (any city)"] --> C["Collector Lambda"]
+    SCH(["EventBridge Scheduler"]) -. "every minute" .-> C
     C --> B[("S3 Bronze: raw snapshots")]
     B -- "ObjectCreated event" --> P["Processor Lambda: validation, 18 features, XGBoost"]
     P --> D[("DynamoDB: station_latest")]
     P -. "failed runs" .-> Q[["SQS dead-letter queue"]]
     D --> A["API Lambda (public Function URL)"]
-    A --> M["Web map"]
+    A --> M["Web map: arrival-time risk"]
 ```
 
 ### AWS services used
